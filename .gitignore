@@ -1,0 +1,23 @@
+# Build outputs
+target/
+build/
+*.o
+*.a
+*.so
+*.exe
+*.dll
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary
+*.log
+*.tmp
