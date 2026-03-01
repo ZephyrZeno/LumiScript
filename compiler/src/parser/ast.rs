@@ -5,7 +5,9 @@ pub enum Type {
     Int, Float, Bool, StringTy, Void,
     Nullable(Box<Type>),
     List(Box<Type>),
+    Map(Box<Type>, Box<Type>),
     Named(String),
+    Generic(String, Vec<Type>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -18,14 +20,13 @@ pub enum UnaryOp { Neg, Not }
 pub struct Param { pub name: String, pub ty: Type, pub default: Option<Expr> }
 
 #[derive(Debug, Clone)]
-pub struct Annotation { pub name: String, pub args: Vec<(String, Expr)> }
+pub enum AnnotationArg {
+    Named(String, Expr),
+    Positional(Expr),
+}
 
 #[derive(Debug, Clone)]
-pub struct ViewNode {
-    pub component: String,
-    pub props: Vec<(String, Expr)>,
-    pub children: Vec<ViewNode>,
-}
+pub struct Annotation { pub name: String, pub args: Vec<AnnotationArg> }
 
 #[derive(Debug, Clone)]
 pub enum Expr {
@@ -41,16 +42,22 @@ pub enum Expr {
     CompoundAssign(Box<Expr>, BinOp, Box<Expr>),
     Await(Box<Expr>),
     Lambda(Vec<Param>, Box<Expr>),
+    ListLit(Vec<Expr>),
+    NamedArg(String, Box<Expr>),
+    IfExpr { cond: Box<Expr>, then_expr: Box<Expr>, else_expr: Option<Box<Expr>> },
+    Builder(Box<Expr>, Vec<Stmt>),
 }
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
-    VarDecl { name: String, ty: Option<Type>, init: Option<Expr>, mutable: bool },
+    VarDecl { name: String, ty: Option<Type>, init: Option<Expr>, mutable: bool, body: Option<Vec<Stmt>> },
     FunDecl { name: String, params: Vec<Param>, ret_ty: Type, body: Vec<Stmt>, is_async: bool, is_override: bool },
     ClassDecl { name: String, super_class: Option<String>, ann: Vec<Annotation>, fields: Vec<Stmt>, methods: Vec<Stmt> },
     DataClass { name: String, fields: Vec<Param> },
     Component { name: String, params: Vec<Param>, body: Vec<Stmt> },
+    EnumDecl { name: String, variants: Vec<String> },
     Extension { target: String, methods: Vec<Stmt> },
+    ViewBlock(Vec<Stmt>),
     Import(String),
     Return(Option<Expr>),
     ExprStmt(Expr),

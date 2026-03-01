@@ -22,14 +22,14 @@ pub struct TypedProgram {
     pub decls: Vec<TypedDecl>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TypedDecl {
     Function { name: String, params: Vec<(String, ResolvedType)>, ret: ResolvedType, body: Vec<TypedStmt> },
     Class { name: String, fields: Vec<(String, ResolvedType)>, methods: Vec<TypedDecl> },
     Variable { name: String, ty: ResolvedType, init: Option<TypedExpr> },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TypedStmt {
     Expr(TypedExpr),
     Return(Option<TypedExpr>),
@@ -39,13 +39,13 @@ pub enum TypedStmt {
     VarDecl { name: String, ty: ResolvedType, init: Option<TypedExpr>, mutable: bool },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TypedExpr {
     pub kind: TypedExprKind,
     pub ty: ResolvedType,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TypedExprKind {
     IntLit(i64), FloatLit(f64), StringLit(String), BoolLit(bool), Null,
     Ident(String),
@@ -54,6 +54,12 @@ pub enum TypedExprKind {
     Call(Box<TypedExpr>, Vec<TypedExpr>),
     Field(Box<TypedExpr>, String),
     Assign(Box<TypedExpr>, Box<TypedExpr>),
+    /// UI builder: component call + child body (compiled to UiBegin/UiEnd)
+    Builder(Box<TypedExpr>, Vec<TypedStmt>),
+    /// Named argument in UI builder call: name = value
+    NamedArg(String, Box<TypedExpr>),
+    /// Lambda / closure: compiled as anonymous function
+    Lambda(Vec<TypedStmt>),
 }
 
 struct Scope {
@@ -99,19 +105,37 @@ impl TypeChecker {
                     decls.push(TypedDecl::Function { name: name.clone(), params: typed_params, ret, body: typed_body });
                 }
                 Stmt::ClassDecl { name, fields, methods, .. } => {
-                    let typed_fields: Vec<_> = fields.iter().filter_map(|f| {
-                        if let Stmt::VarDecl { name, ty, .. } = f {
-                            Some((name.clone(), ty.as_ref().map(|t| self.resolve_type(t)).unwrap_or(ResolvedType::Unknown)))
-                        } else { None }
-                    }).collect();
+                    // Emit class-level variables as top-level globals (with init expressions)
+                    // so <script> will initialize them at runtime
+                    let mut typed_fields = Vec::new();
+                    for f in fields {
+                        if let Stmt::VarDecl { name: vname, ty, init, mutable, .. } = f {
+                            let resolved = ty.as_ref().map(|t| self.resolve_type(t)).unwrap_or(ResolvedType::Unknown);
+                            self.scope.define(vname.clone(), resolved.clone());
+                            let typed_init = init.as_ref().map(|e| self.check_expr(e)).transpose()?;
+                            // Emit as top-level Variable so bytecode compiler generates StoreGlobal
+                            decls.push(TypedDecl::Variable { name: vname.clone(), ty: resolved.clone(), init: typed_init });
+                            typed_fields.push((vname.clone(), resolved));
+                        }
+                    }
                     let typed_methods = self.check_program(&Program { imports: vec![], decls: methods.clone() })?;
                     decls.push(TypedDecl::Class { name: name.clone(), fields: typed_fields, methods: typed_methods });
                 }
-                Stmt::VarDecl { name, ty, init, mutable } => {
+                Stmt::VarDecl { name, ty, init, mutable, .. } => {
                     let resolved = ty.as_ref().map(|t| self.resolve_type(t)).unwrap_or(ResolvedType::Unknown);
                     self.scope.define(name.clone(), resolved.clone());
                     let typed_init = init.as_ref().map(|e| self.check_expr(e)).transpose()?;
                     decls.push(TypedDecl::Variable { name: name.clone(), ty: resolved, init: typed_init });
+                }
+                Stmt::ViewBlock(body) => {
+                    /* Convert view { ... } block to a view() method */
+                    let typed_body = self.check_stmts(body)?;
+                    decls.push(TypedDecl::Function {
+                        name: "view".into(),
+                        params: vec![],
+                        ret: ResolvedType::Void,
+                        body: typed_body,
+                    });
                 }
                 _ => { /* TODO: other declarations */ }
             }
@@ -127,7 +151,7 @@ impl TypeChecker {
         match stmt {
             Stmt::ExprStmt(e) => Ok(TypedStmt::Expr(self.check_expr(e)?)),
             Stmt::Return(e) => Ok(TypedStmt::Return(e.as_ref().map(|e| self.check_expr(e)).transpose()?)),
-            Stmt::VarDecl { name, ty, init, mutable } => {
+            Stmt::VarDecl { name, ty, init, mutable, .. } => {
                 let resolved = ty.as_ref().map(|t| self.resolve_type(t)).unwrap_or(ResolvedType::Unknown);
                 self.scope.define(name.clone(), resolved.clone());
                 let typed_init = init.as_ref().map(|e| self.check_expr(e)).transpose()?;
@@ -192,6 +216,45 @@ impl TypeChecker {
                 let tr = self.check_expr(r)?;
                 Ok(TypedExpr { kind: TypedExprKind::Assign(Box::new(tl), Box::new(tr)), ty: ResolvedType::Void })
             }
+            Expr::CompoundAssign(l, _op, r) => {
+                let tl = self.check_expr(l)?;
+                let tr = self.check_expr(r)?;
+                Ok(TypedExpr { kind: TypedExprKind::Assign(Box::new(tl), Box::new(tr)), ty: ResolvedType::Void })
+            }
+            Expr::NamedArg(name, val) => {
+                let tv = self.check_expr(val)?;
+                let ty = tv.ty.clone();
+                Ok(TypedExpr { kind: TypedExprKind::NamedArg(name.clone(), Box::new(tv)), ty })
+            }
+            Expr::IfExpr { cond, then_expr, else_expr } => {
+                let _c = self.check_expr(cond)?;
+                let t = self.check_expr(then_expr)?;
+                let ty = t.ty.clone();
+                let _ = else_expr.as_ref().map(|e| self.check_expr(e)).transpose()?;
+                Ok(t)
+            }
+            Expr::Builder(call, body) => {
+                let tc = self.check_expr(call)?;
+                let tb = self.check_stmts(body)?;
+                Ok(TypedExpr { kind: TypedExprKind::Builder(Box::new(tc), tb), ty: ResolvedType::Void })
+            }
+            Expr::This => Ok(TypedExpr { kind: TypedExprKind::Ident("this".into()), ty: ResolvedType::Unknown }),
+            Expr::Index(obj, _idx) => {
+                let to = self.check_expr(obj)?;
+                Ok(TypedExpr { kind: TypedExprKind::Null, ty: ResolvedType::Unknown })
+            }
+            Expr::NullCoalesce(l, r) => {
+                let tl = self.check_expr(l)?;
+                let _ = self.check_expr(r)?;
+                Ok(tl)
+            }
+            Expr::Await(e) => self.check_expr(e),
+            Expr::Lambda(params, body) => {
+                let tb = self.check_expr(body)?;
+                // Wrap body as a single ExprStmt in the Lambda
+                let body_stmts = vec![TypedStmt::Expr(tb)];
+                Ok(TypedExpr { kind: TypedExprKind::Lambda(body_stmts), ty: ResolvedType::Func(vec![], Box::new(ResolvedType::Void)) })
+            }
             _ => Ok(TypedExpr { kind: TypedExprKind::Null, ty: ResolvedType::Unknown }),
         }
     }
@@ -206,6 +269,8 @@ impl TypeChecker {
             Type::Nullable(inner) => ResolvedType::Nullable(Box::new(self.resolve_type(inner))),
             Type::List(inner) => ResolvedType::List(Box::new(self.resolve_type(inner))),
             Type::Named(n) => ResolvedType::Class(n.clone()),
+            Type::Map(k, v) => ResolvedType::Map(Box::new(self.resolve_type(k)), Box::new(self.resolve_type(v))),
+            Type::Generic(n, _) => ResolvedType::Class(n.clone()),
         }
     }
 

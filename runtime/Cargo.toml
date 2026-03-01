@@ -1,0 +1,8 @@
+[package]
+name = "lumi-vm"
+version = "0.1.0"
+edition = "2021"
+description = "LumiScript Virtual Machine - bytecode interpreter with GC and Native FFI"
+
+[dependencies]
+lumi-bytecode = { path = "../bytecode" }

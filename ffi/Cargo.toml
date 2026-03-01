@@ -1,0 +1,12 @@
+[package]
+name = "lumi-vm-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "C FFI bridge for LumiScript VM — allows C programs to load and execute .lsbc bytecode"
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+lumi-bytecode = { path = "../bytecode" }
+lumi-vm = { path = "../runtime" }

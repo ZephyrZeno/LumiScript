@@ -1,0 +1,37 @@
+[library]
+name = "lumi.app"
+description = "Application framework"
+
+[[entries]]
+name = "@App"
+kind = "annotation"
+
+[[entries]]
+name = "@State"
+kind = "annotation"
+
+[[entries]]
+name = "@Computed"
+kind = "annotation"
+
+[[entries]]
+name = "@Watch"
+kind = "annotation"
+
+[[entries]]
+name = "Navigator"
+kind = "class"
+methods = ["push(route)", "pop()", "replace(route)"]
+properties = ["currentRoute"]
+
+[[entries]]
+name = "Route"
+kind = "class"
+methods = ["navigate()"]
+properties = ["path", "params"]
+
+[[entries]]
+name = "ViewModel"
+kind = "class"
+methods = ["onInit()", "onDispose()"]
+properties = ["state"]

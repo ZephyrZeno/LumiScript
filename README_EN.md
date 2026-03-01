@@ -1,110 +1,153 @@
 # LumiScript
 
-**A modern programming language for LumiOS application development**
+**A modern programming language for LumiOS — concise syntax + declarative UI + bytecode compilation**
 
 [中文](README.md) | English
 
-LumiScript is a statically-typed, compiled language designed for building LumiOS native applications. It features reactive UI declarations, async/await concurrency, null safety, and compiles to native code via LLVM.
+LumiScript is a statically-typed language designed for building LumiOS native applications. It compiles to LSBC bytecode executed by a stack-based VM with Mark-Sweep GC, featuring declarative UI with Builder pattern, event-driven trailing lambda syntax, and closure variable capture.
 
 ## Features
 
-- **Reactive UI** — Declarative component syntax, automatic re-rendering on state change
-- **Null safety** — Nullable types (`String?`) with compile-time checks
-- **Async/Await** — First-class coroutine support for non-blocking I/O
-- **Native compilation** — Compiles to ARM64/x86_64 machine code via LLVM
-- **Zero-cost interop** — Direct C FFI, seamless integration with liblumiapp
+- **Declarative UI** — Builder pattern + modifier chains, UI and logic unified
+- **Event-driven** — `.onTap { }` trailing lambda syntax with automatic closure capture
+- **Null safety** — Nullable types (`T?`) with compile-time checks
+- **Bytecode VM** — Compiles to LSBC bytecode, stack-based VM, Mark-Sweep GC
+- **C FFI** — lumi-vm-ffi shared library, seamless LumiShell integration
 
-## Quick Example
+## Architecture
 
-```lumiscript
-import lumi.app
-import lumi.ui
-
-app CounterApp {
-    state count: Int = 0
-
-    view {
-        Column {
-            Text("Count: ${count}")
-                .fontSize(24)
-
-            Button("Increment") {
-                count += 1
-            }
-        }
-    }
-}
+```
+┌─────────────────────────────────────────────────────┐
+│  .ls source → Lexer → Parser → TypeChecker → LSBC   │
+│                                                      │
+│  LSC Compiler (Rust)                                 │
+│  Output: .lmpk package (containing code.lsbc)        │
+├─────────────────────────────────────────────────────┤
+│  lumi-vm Runtime (Rust)                              │
+│  Stack VM │ 60+ opcodes │ Mark-Sweep GC │ UI tree    │
+├─────────────────────────────────────────────────────┤
+│  lumi-vm-ffi (C FFI shared library)                  │
+│  LumiShell loads VM via FFI for UI rendering & events│
+└─────────────────────────────────────────────────────┘
 ```
 
 ## Project Structure
 
 ```
 LumiScript/
-├── compiler/               Compiler (LSC)
+├── Cargo.toml             Rust workspace root
+├── compiler/              LSC compiler
 │   ├── src/
-│   │   ├── lexer/          Tokenizer
-│   │   ├── parser/         AST parser
-│   │   ├── typechecker/    Type system + null safety
-│   │   ├── codegen/        LLVM IR generation
-│   │   └── main.c          CLI entry
-│   └── Makefile
-├── stdlib/                 Standard library
-├── runtime/                Runtime support
-├── tests/                  Test suite
-└── docs/                   Language specification
+│   │   ├── main.rs        CLI entry (build/run/check)
+│   │   ├── lexer/         Tokenizer
+│   │   ├── parser/        AST parser (Builder pattern support)
+│   │   ├── typechecker/   Type system + null safety
+│   │   ├── ir/            Intermediate representation
+│   │   └── bytecode/      Bytecode compiler (TypedAST → LSBC)
+│   └── Cargo.toml
+├── bytecode/              lumi-bytecode shared crate
+│   └── src/               60+ opcodes, LSBC serialization, disassembler
+├── runtime/               lumi-vm runtime
+│   └── src/               Stack VM, GC, UI tree, closures, events
+├── ffi/                   lumi-vm-ffi (C FFI interface)
+│   └── src/               VM create/exec/UI/event FFI exports
+├── stdlib/                Standard library (planned)
+├── docs/
+│   └── spec.md            Language specification
+└── examples/              Sample apps
 ```
 
 ## Requirements
 
 | Dependency | Min Version | Notes |
 |-----------|-------------|-------|
-| GCC / Clang | GCC 11+ / Clang 14+ | C11 compiler (for bootstrapping) |
-| LLVM | 15+ | Backend code generation |
-| GNU Make | 4.0+ | Build tool |
+| Rust | 1.75+ | Compiler toolchain |
+| Cargo | — | Build system (bundled with Rust) |
 
 ## Setup
 
 ### Windows
 
-1. Download [MinGW-w64 GCC 13.2.0 (WinLibs)](https://github.com/brechtsanders/winlibs_mingw/releases/download/13.2.0posix-18.1.5-11.0.1-ucrt-r5/winlibs-x86_64-posix-seh-gcc-13.2.0-mingw-w64ucrt-11.0.1-r5.7z)
-2. Extract to `C:\mingw64`, add `C:\mingw64\bin` to PATH
-3. Download [LLVM 17](https://github.com/llvm/llvm-project/releases) and add to PATH
+```powershell
+# Install Rust via https://rustup.rs
+rustup default stable-x86_64-pc-windows-msvc
+```
 
 ### Ubuntu / Debian
 
 ```bash
-sudo apt update
-sudo apt install -y build-essential llvm-17-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
 ## Build
 
 ```bash
-cd compiler
-make              # Build the LSC compiler
-make test         # Run test suite
-make install      # Install to /usr/local/bin
+# Build the entire workspace (compiler + VM + FFI)
+cargo build --release
+
+# Build only the compiler
+cargo build -p lsc --release
 ```
 
 ## Usage
 
 ```bash
-# Compile a LumiScript file
-lsc hello.ls -o hello
+# Compile a LumiScript app → .lmpk package
+cd MyApp/
+lsc build
 
-# Compile and run
-lsc run hello.ls
+# Development preview
+lsc run
 
 # Type check only
-lsc check hello.ls
+lsc check
 ```
+
+## Quick Example
+
+```lumiscript
+var count: Int = 0
+
+enum Page { Main, Detail }
+
+fun greet(name: String): String {
+    return "Hello, ${name}!"
+}
+
+fun view() {
+    Column(spacing: 16) {
+        Text("Count: ${count}")
+            .fontSize(24)
+            .color(Color(0x333333))
+
+        Row(spacing: 12) {
+            Button("−").onTap { count -= 1 }
+            Button("+").onTap { count += 1 }
+        }
+    }
+}
+```
+
+## Built-in Apps (LumiApps)
+
+All 7 system apps rewritten from C to LumiScript and compiled successfully:
+
+| App | .ls Lines | Functions | Bytecode | .lmpk |
+|-----|----------|-----------|----------|-------|
+| Settings | 188 | 13 | 1918B | 2253B |
+| Terminal | 105 | 5 | 878B | 1219B |
+| Files | 104 | 6 | 673B | 993B |
+| Camera | 132 | 5 | 548B | 883B |
+| Browser | 126 | 9 | 938B | 1269B |
+| Phone | 162 | 6 | 439B | 773B |
+| Messages | 132 | 6 | 346B | 683B |
 
 ## Related Projects
 
 | Project | Description |
 |---------|------------|
 | [LumiOS](https://github.com/ZephyrZeno/LumiOS) | Operating system core |
-| [LumiSDK](https://github.com/ZephyrZeno/LumiSDK) | Application SDK (liblumiapp — LumiScript auto-links) |
+| [LumiSDK](https://github.com/ZephyrZeno/LumiSDK) | Application SDK (liblumiapp) |
 | [LumiPkg](https://github.com/ZephyrZeno/LumiPkg) | Package manager |
 
 ## License

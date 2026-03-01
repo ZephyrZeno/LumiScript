@@ -16,10 +16,10 @@ pub enum TokenKind {
     KwApp, KwClass, KwFun, KwVar, KwLet, KwIf, KwElse, KwFor, KwWhile,
     KwReturn, KwWhen, KwIn, KwIs, KwAs, KwNull, KwTrue, KwFalse,
     KwImport, KwExtends, KwOverride, KwData, KwComponent, KwView,
-    KwAsync, KwAwait, KwThis, KwSuper, KwNew, KwExtension,
+    KwAsync, KwAwait, KwThis, KwSuper, KwNew, KwExtension, KwEnum,
 
     // Annotations / 注解
-    AtState, AtComputed, AtWatch, AtApp,
+    AtState, AtComputed, AtWatch, AtApp, AtNative,
 
     // Types / 类型关键字
     TyInt, TyFloat, TyBool, TyString, TyVoid, TyList, TyMap,
@@ -130,15 +130,36 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 let start = pos;
                 let mut num = String::new();
                 let mut is_float = false;
-                while let Some(&(_, c)) = chars.peek() {
-                    if c.is_ascii_digit() || (c == '.' && !is_float) || c == '_' {
-                        if c == '.' { is_float = true; }
-                        if c != '_' { num.push(c); }
-                        chars.next(); col += 1;
-                    } else { break; }
+                let mut is_hex = false;
+                // Check for 0x hex prefix
+                if ch == '0' {
+                    let mut peek_chars = chars.clone();
+                    peek_chars.next(); // skip '0'
+                    if let Some(&(_, 'x')) | Some(&(_, 'X')) = peek_chars.peek() {
+                        chars.next(); col += 1; // consume '0'
+                        chars.next(); col += 1; // consume 'x'
+                        is_hex = true;
+                        while let Some(&(_, c)) = chars.peek() {
+                            if c.is_ascii_hexdigit() || c == '_' {
+                                if c != '_' { num.push(c); }
+                                chars.next(); col += 1;
+                            } else { break; }
+                        }
+                    }
+                }
+                if !is_hex {
+                    while let Some(&(_, c)) = chars.peek() {
+                        if c.is_ascii_digit() || (c == '.' && !is_float) || c == '_' {
+                            if c == '.' { is_float = true; }
+                            if c != '_' { num.push(c); }
+                            chars.next(); col += 1;
+                        } else { break; }
+                    }
                 }
                 let kind = if is_float {
                     TokenKind::FloatLit(num.parse().map_err(|e| format!("bad float: {e}"))?)
+                } else if is_hex {
+                    TokenKind::IntLit(i64::from_str_radix(&num, 16).map_err(|e| format!("bad hex: {e}"))?)
                 } else {
                     TokenKind::IntLit(num.parse().map_err(|e| format!("bad int: {e}"))?)
                 };
@@ -170,6 +191,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                     "async" => TokenKind::KwAsync, "await" => TokenKind::KwAwait,
                     "this" => TokenKind::KwThis, "super" => TokenKind::KwSuper,
                     "extension" => TokenKind::KwExtension,
+                    "enum" => TokenKind::KwEnum,
                     "Int" => TokenKind::TyInt, "Float" => TokenKind::TyFloat,
                     "Bool" => TokenKind::TyBool, "String" => TokenKind::TyString,
                     "Void" => TokenKind::TyVoid,
@@ -192,6 +214,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                     "Computed" => TokenKind::AtComputed,
                     "Watch" => TokenKind::AtWatch,
                     "App" => TokenKind::AtApp,
+                    "Native" => TokenKind::AtNative,
                     _ => return Err(format!("unknown annotation @{name} at line {line}")),
                 };
                 tokens.push(Token { kind, span: Span { start: pos, end: pos, line, col } });

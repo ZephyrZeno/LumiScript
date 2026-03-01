@@ -1,0 +1,10 @@
+[project]
+name = "counter"
+package = "com.example.counter"
+version = "1.0.0"
+author = "LumiScript Team"
+description = "A simple counter application built with LumiScript"
+type = "app"
+
+[dependencies]
+lumi-stdlib = "0.1"

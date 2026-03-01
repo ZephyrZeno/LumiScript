@@ -1,0 +1,10 @@
+[project]
+name = "todo-app"
+package = "com.example.todo"
+version = "1.0.0"
+author = "LumiScript Team"
+description = "A simple Todo application built with LumiScript"
+type = "app"
+
+[dependencies]
+lumi-stdlib = "0.1"

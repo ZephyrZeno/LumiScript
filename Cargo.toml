@@ -1,0 +1,3 @@
+[workspace]
+members = ["compiler", "bytecode", "runtime", "ffi"]
+resolver = "2"

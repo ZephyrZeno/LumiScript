@@ -3,6 +3,7 @@
 //! Lowers typed AST into a flat, SSA-like IR suitable for code generation.
 
 use crate::typechecker::*;
+use crate::parser::UnaryOp;
 
 #[derive(Debug, Clone)]
 pub enum IrType { I64, F64, Bool, Ptr, Void }
@@ -181,6 +182,17 @@ impl Lowerer {
                     insts.push(IrInst::Store(name.clone(), rr));
                 }
                 rr
+            }
+            TypedExprKind::Builder(call, _body) => {
+                // UI builders are handled by bytecode path, not native IR
+                self.lower_expr(call, insts)
+            }
+            TypedExprKind::NamedArg(_name, val) => {
+                self.lower_expr(val, insts)
+            }
+            TypedExprKind::Lambda(_body) => {
+                // Lambdas are handled by bytecode path
+                let r = self.vreg(); insts.push(IrInst::ConstNull(r)); r
             }
         }
     }
