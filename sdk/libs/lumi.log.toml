@@ -1,0 +1,13 @@
+[library]
+name = "lumi.log"
+description = "Structured logging for LumiScript apps and services"
+
+[[entries]]
+name = "Log"
+kind = "class"
+methods = [
+  "debug(message)",
+  "info(message)",
+  "warn(message)",
+  "error(message)"
+]

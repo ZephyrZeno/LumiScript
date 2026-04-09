@@ -6,15 +6,12 @@
 //! - GC heap for objects
 //! - Native FFI for Rust interop
 
-use lumi_bytecode::chunk::{Module, Constant, FuncChunk};
-use lumi_bytecode::op::Op;
-use lumi_bytecode::value::{Value, HeapObject};
 use crate::gc::Heap;
 use crate::native::NativeRegistry;
+use lumi_bytecode::chunk::{Constant, Module};
+use lumi_bytecode::op::Op;
+use lumi_bytecode::value::{HeapObject, Value};
 use std::collections::HashMap;
-
-const STACK_MAX: usize = 65536;
-const FRAMES_MAX: usize = 256;
 
 /// A call frame on the call stack
 #[derive(Debug)]
@@ -25,6 +22,13 @@ struct CallFrame {
     ip: usize,
     /// Stack base (where this frame's locals start)
     base: usize,
+}
+
+#[derive(Debug, Clone)]
+enum CallableTarget {
+    Closure(u16, Vec<Value>),
+    BoundMethod(Value, Box<str>),
+    None,
 }
 
 /// VM execution result
@@ -76,7 +80,11 @@ impl Vm {
         if entry as usize >= self.module.functions.len() {
             return VmResult::RuntimeError("invalid entry point".into());
         }
-        self.frames.push(CallFrame { func_idx: entry, ip: 0, base: 0 });
+        self.frames.push(CallFrame {
+            func_idx: entry,
+            ip: 0,
+            base: 0,
+        });
         self.execute()
     }
 
@@ -86,13 +94,21 @@ impl Vm {
         let func_idx = self.module.functions.iter().position(|f| {
             if let Some(Constant::Str(n)) = self.module.constants.get(f.name_idx as usize) {
                 &**n == name
-            } else { false }
+            } else {
+                false
+            }
         });
         match func_idx {
             Some(idx) => {
                 let base = self.stack.len();
-                for arg in args { self.stack.push(arg.clone()); }
-                self.frames.push(CallFrame { func_idx: idx as u16, ip: 0, base });
+                for arg in args {
+                    self.stack.push(arg.clone());
+                }
+                self.frames.push(CallFrame {
+                    func_idx: idx as u16,
+                    ip: 0,
+                    base,
+                });
                 self.execute()
             }
             None => VmResult::RuntimeError(format!("function '{}' not found", name)),
@@ -135,7 +151,9 @@ impl Vm {
                     }
                 }
             }
-            if target_class.is_some() { break; }
+            if target_class.is_some() {
+                break;
+            }
         }
 
         let (class_idx, view_func_idx) = match target_class {
@@ -150,11 +168,15 @@ impl Vm {
         {
             let cls = &self.module.classes[class_idx as usize];
             // Register methods as globals so view() can call them via LoadGlobal
-            let method_pairs: Vec<(Box<str>, u16)> = cls.methods.iter()
+            let method_pairs: Vec<(Box<str>, u16)> = cls
+                .methods
+                .iter()
                 .filter_map(|&(name_idx, func_idx)| {
                     if let Some(Constant::Str(s)) = self.module.constants.get(name_idx as usize) {
                         Some((s.clone(), func_idx))
-                    } else { None }
+                    } else {
+                        None
+                    }
                 })
                 .collect();
             for (name, func_idx) in method_pairs {
@@ -182,9 +204,15 @@ impl Vm {
         let result = self.execute();
 
         if self.ui_root.is_some() {
-            let cls_name = self.module.classes.get(class_idx as usize)
+            let cls_name = self
+                .module
+                .classes
+                .get(class_idx as usize)
                 .and_then(|c| self.module.constants.get(c.name_idx as usize))
-                .map(|c| match c { Constant::Str(s) => s.to_string(), _ => "?".into() })
+                .map(|c| match c {
+                    Constant::Str(s) => s.to_string(),
+                    _ => "?".into(),
+                })
                 .unwrap_or("?".into());
             eprintln!("[vm] UI tree built from {}.view()", cls_name);
         }
@@ -217,7 +245,12 @@ impl Vm {
             let byte = code[ip];
             let op = match Op::from_byte(byte) {
                 Some(op) => op,
-                None => return VmResult::RuntimeError(format!("unknown opcode 0x{:02X} at {}", byte, ip)),
+                None => {
+                    return VmResult::RuntimeError(format!(
+                        "unknown opcode 0x{:02X} at {}",
+                        byte, ip
+                    ))
+                }
             };
 
             // Advance IP before executing (so jumps can override)
@@ -261,24 +294,49 @@ impl Vm {
                             s.push_str(y);
                             Value::Str(s.into())
                         }
-                        (Value::Str(x), other) => {
-                            Value::Str(format!("{x}{other}").into())
+                        (Value::ObjRef(left), Value::ObjRef(right))
+                            if matches!(self.heap.get(*left), Some(HeapObject::List(_)))
+                                && matches!(self.heap.get(*right), Some(HeapObject::List(_))) =>
+                        {
+                            let mut merged = match self.heap.get(*left) {
+                                Some(HeapObject::List(items)) => items.clone(),
+                                _ => Vec::new(),
+                            };
+                            if let Some(HeapObject::List(items)) = self.heap.get(*right) {
+                                merged.extend(items.iter().cloned());
+                            }
+                            Value::ObjRef(self.heap.alloc(HeapObject::List(merged)))
                         }
-                        (other, Value::Str(y)) => {
-                            Value::Str(format!("{other}{y}").into())
-                        }
+                        (Value::Str(x), other) => Value::Str(format!("{x}{other}").into()),
+                        (other, Value::Str(y)) => Value::Str(format!("{other}{y}").into()),
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
-                        _ => return self.err(fi, ip, &format!("cannot add {} + {}", a.type_name(), b.type_name())),
+                        _ => {
+                            return self.err(
+                                fi,
+                                ip,
+                                &format!("cannot add {} + {}", a.type_name(), b.type_name()),
+                            )
+                        }
                     };
                     self.push(r);
                 }
-                Op::Sub => { if let Some(e) = self.binary_num(fi, ip, |a, b| a - b, |a, b| a - b) { return e; } }
-                Op::Mul => { if let Some(e) = self.binary_num(fi, ip, |a, b| a * b, |a, b| a * b) { return e; } }
+                Op::Sub => {
+                    if let Some(e) = self.binary_num(fi, ip, |a, b| a - b, |a, b| a - b) {
+                        return e;
+                    }
+                }
+                Op::Mul => {
+                    if let Some(e) = self.binary_num(fi, ip, |a, b| a * b, |a, b| a * b) {
+                        return e;
+                    }
+                }
                 Op::Div => {
                     let b = self.pop();
                     let a = self.pop();
                     match (&a, &b) {
-                        (Value::Int(_), Value::Int(0)) => return self.err(fi, ip, "division by zero"),
+                        (Value::Int(_), Value::Int(0)) => {
+                            return self.err(fi, ip, "division by zero")
+                        }
                         (Value::Int(x), Value::Int(y)) => self.push(Value::Int(x / y)),
                         (Value::Float(x), Value::Float(y)) => self.push(Value::Float(x / y)),
                         (Value::Int(x), Value::Float(y)) => self.push(Value::Float(*x as f64 / y)),
@@ -292,7 +350,9 @@ impl Vm {
                     let a = self.pop();
                     match (&a, &b) {
                         (Value::Int(x), Value::Int(y)) => {
-                            if *y == 0 { return self.err(fi, ip, "modulo by zero"); }
+                            if *y == 0 {
+                                return self.err(fi, ip, "modulo by zero");
+                            }
                             self.push(Value::Int(x % y));
                         }
                         _ => return self.err(fi, ip, "mod: expected integers"),
@@ -309,17 +369,52 @@ impl Vm {
                 }
 
                 // ── Comparison ──
-                Op::Eq => { let b = self.pop(); let a = self.pop(); self.push(Value::Bool(a == b)); }
-                Op::NotEq => { let b = self.pop(); let a = self.pop(); self.push(Value::Bool(a != b)); }
-                Op::Lt => { if let Some(e) = self.binary_cmp(fi, ip, |a, b| a < b, |a, b| a < b) { return e; } }
-                Op::Gt => { if let Some(e) = self.binary_cmp(fi, ip, |a, b| a > b, |a, b| a > b) { return e; } }
-                Op::LtEq => { if let Some(e) = self.binary_cmp(fi, ip, |a, b| a <= b, |a, b| a <= b) { return e; } }
-                Op::GtEq => { if let Some(e) = self.binary_cmp(fi, ip, |a, b| a >= b, |a, b| a >= b) { return e; } }
+                Op::Eq => {
+                    let b = self.pop();
+                    let a = self.pop();
+                    self.push(Value::Bool(a == b));
+                }
+                Op::NotEq => {
+                    let b = self.pop();
+                    let a = self.pop();
+                    self.push(Value::Bool(a != b));
+                }
+                Op::Lt => {
+                    if let Some(e) = self.binary_cmp(fi, ip, |a, b| a < b, |a, b| a < b) {
+                        return e;
+                    }
+                }
+                Op::Gt => {
+                    if let Some(e) = self.binary_cmp(fi, ip, |a, b| a > b, |a, b| a > b) {
+                        return e;
+                    }
+                }
+                Op::LtEq => {
+                    if let Some(e) = self.binary_cmp(fi, ip, |a, b| a <= b, |a, b| a <= b) {
+                        return e;
+                    }
+                }
+                Op::GtEq => {
+                    if let Some(e) = self.binary_cmp(fi, ip, |a, b| a >= b, |a, b| a >= b) {
+                        return e;
+                    }
+                }
 
                 // ── Logic ──
-                Op::And => { let b = self.pop(); let a = self.pop(); self.push(Value::Bool(a.is_truthy() && b.is_truthy())); }
-                Op::Or => { let b = self.pop(); let a = self.pop(); self.push(Value::Bool(a.is_truthy() || b.is_truthy())); }
-                Op::Not => { let a = self.pop(); self.push(Value::Bool(!a.is_truthy())); }
+                Op::And => {
+                    let b = self.pop();
+                    let a = self.pop();
+                    self.push(Value::Bool(a.is_truthy() && b.is_truthy()));
+                }
+                Op::Or => {
+                    let b = self.pop();
+                    let a = self.pop();
+                    self.push(Value::Bool(a.is_truthy() || b.is_truthy()));
+                }
+                Op::Not => {
+                    let a = self.pop();
+                    self.push(Value::Bool(!a.is_truthy()));
+                }
 
                 // ── Variables ──
                 Op::LoadLocal => {
@@ -339,7 +434,12 @@ impl Vm {
                 Op::LoadGlobal => {
                     let name_idx = self.read_u16(fi, &mut next_ip);
                     let name = self.const_str(name_idx);
-                    let val = self.globals.get(name.as_ref()).cloned().unwrap_or(Value::Null);
+                    let val = self
+                        .globals
+                        .get(name.as_ref())
+                        .cloned()
+                        .or_else(|| self.resolve_builtin_global(name.as_ref()))
+                        .unwrap_or(Value::Null);
                     self.push(val);
                 }
                 Op::StoreGlobal => {
@@ -363,21 +463,8 @@ impl Vm {
                     let name_idx = self.read_u16(fi, &mut next_ip);
                     let name = self.const_str(name_idx);
                     let obj = self.pop();
-                    match obj {
-                        Value::ObjRef(id) => {
-                            let val = match self.heap.get(id) {
-                                Some(HeapObject::Instance { fields, .. }) => {
-                                    fields.get(name.as_ref()).cloned().unwrap_or(Value::Null)
-                                }
-                                Some(HeapObject::UiNode { props, .. }) => {
-                                    props.get(name.as_ref()).cloned().unwrap_or(Value::Null)
-                                }
-                                _ => Value::Null,
-                            };
-                            self.push(val);
-                        }
-                        _ => { self.push(Value::Null); }
-                    }
+                    let val = self.resolve_field_value(obj, name.as_ref());
+                    self.push(val);
                 }
                 Op::SetField => {
                     let name_idx = self.read_u16(fi, &mut next_ip);
@@ -413,7 +500,9 @@ impl Vm {
                     if let (Value::ObjRef(id), Value::Int(i)) = (&obj, &idx) {
                         if let Some(HeapObject::List(items)) = self.heap.get_mut(*id) {
                             let i = *i as usize;
-                            if i < items.len() { items[i] = val; }
+                            if i < items.len() {
+                                items[i] = val;
+                            }
                         }
                     }
                 }
@@ -444,7 +533,8 @@ impl Vm {
 
                 // ── Functions ──
                 Op::Call => {
-                    let argc = code[next_ip]; next_ip += 1;
+                    let argc = code[next_ip];
+                    next_ip += 1;
                     let func_val = self.stack[self.stack.len() - 1 - argc as usize].clone();
                     match func_val {
                         Value::FuncRef(fidx) => {
@@ -453,7 +543,11 @@ impl Vm {
                             self.stack.remove(new_base - 1);
                             let new_base = new_base - 1;
                             self.frames.last_mut().unwrap().ip = next_ip;
-                            self.frames.push(CallFrame { func_idx: fidx, ip: 0, base: new_base });
+                            self.frames.push(CallFrame {
+                                func_idx: fidx,
+                                ip: 0,
+                                base: new_base,
+                            });
                             continue; // skip ip update at end
                         }
                         Value::NativeRef(nidx) => {
@@ -469,30 +563,45 @@ impl Vm {
                                         Err(e) => return self.err(fi, ip, &e),
                                     }
                                 }
-                                None => return self.err(fi, ip, &format!("native #{} not found", nidx)),
+                                None => {
+                                    return self.err(fi, ip, &format!("native #{} not found", nidx))
+                                }
                             }
                         }
-                        Value::ObjRef(id) => {
-                            // Check if it's a Closure
-                            let maybe_fidx = match self.heap.get(id) {
-                                Some(HeapObject::Closure { func_id, .. }) => Some(*func_id),
-                                _ => None,
-                            };
-                            if let Some(fidx) = maybe_fidx {
-                                let new_base = self.stack.len() - argc as usize;
-                                self.stack.remove(new_base - 1);
-                                let new_base = new_base - 1;
+                        Value::ObjRef(id) => match self.resolve_callable_object(id) {
+                            CallableTarget::Closure(fidx, upvalues) => {
+                                let args_start = self.stack.len() - argc as usize;
+                                let closure_slot = args_start - 1;
+                                self.stack.remove(closure_slot);
+                                for (offset, upvalue) in upvalues.iter().cloned().enumerate() {
+                                    self.stack.insert(closure_slot + offset, upvalue);
+                                }
                                 self.frames.last_mut().unwrap().ip = next_ip;
-                                self.frames.push(CallFrame { func_idx: fidx, ip: 0, base: new_base });
+                                self.frames.push(CallFrame {
+                                    func_idx: fidx,
+                                    ip: 0,
+                                    base: closure_slot,
+                                });
                                 continue;
-                            } else {
+                            }
+                            CallableTarget::BoundMethod(receiver, method) => {
                                 // Non-callable object → return Null
+                                let args_start = self.stack.len() - argc as usize;
+                                let args: Vec<Value> = self.stack[args_start..].to_vec();
+                                self.stack.truncate(args_start);
+                                self.stack.pop();
+                                match self.call_bound_method(&receiver, method.as_ref(), &args) {
+                                    Ok(value) => self.push(value),
+                                    Err(error) => return self.err(fi, ip, &error),
+                                }
+                            }
+                            CallableTarget::None => {
                                 let args_start = self.stack.len() - argc as usize;
                                 self.stack.truncate(args_start);
                                 self.stack.pop();
                                 self.push(Value::Null);
                             }
-                        }
+                        },
                         _ => {
                             // Tolerate calling Null/undefined (e.g. UI component stubs)
                             let args_start = self.stack.len() - argc as usize;
@@ -504,11 +613,14 @@ impl Vm {
                 }
                 Op::CallMethod => {
                     let name_idx = self.read_u16(fi, &mut next_ip);
-                    let argc = code[next_ip]; next_ip += 1;
+                    let argc = code[next_ip];
+                    next_ip += 1;
                     let _name = self.const_str(name_idx);
                     // TODO: method dispatch via class vtable
                     // For now: pop args + receiver, push null
-                    for _ in 0..=argc { self.pop(); }
+                    for _ in 0..=argc {
+                        self.pop();
+                    }
                     self.push(Value::Null);
                 }
                 Op::Return => {
@@ -524,13 +636,19 @@ impl Vm {
                 }
                 Op::Closure => {
                     let fidx = self.read_u16(fi, &mut next_ip);
-                    let up_count = code[next_ip] as usize; next_ip += 1;
+                    let up_count = code[next_ip] as usize;
+                    next_ip += 1;
                     // Pop captured values from stack (pushed before Closure opcode)
                     let start = if self.stack.len() >= up_count {
                         self.stack.len() - up_count
-                    } else { 0 };
+                    } else {
+                        0
+                    };
                     let upvalues: Vec<Value> = self.stack.drain(start..).collect();
-                    let obj = HeapObject::Closure { func_id: fidx, upvalues };
+                    let obj = HeapObject::Closure {
+                        func_id: fidx,
+                        upvalues,
+                    };
                     let id = self.heap.alloc(obj);
                     self.push(Value::ObjRef(id));
                 }
@@ -538,7 +656,8 @@ impl Vm {
                 // ── Native FFI ──
                 Op::CallNative => {
                     let native_idx = self.read_u16(fi, &mut next_ip);
-                    let argc = code[next_ip]; next_ip += 1;
+                    let argc = code[next_ip];
+                    next_ip += 1;
                     let args_start = self.stack.len() - argc as usize;
                     let args: Vec<Value> = self.stack[args_start..].to_vec();
                     self.stack.truncate(args_start);
@@ -550,7 +669,9 @@ impl Vm {
                                 Err(e) => return self.err(fi, ip, &e),
                             }
                         }
-                        None => return self.err(fi, ip, &format!("native #{} not found", native_idx)),
+                        None => {
+                            return self.err(fi, ip, &format!("native #{} not found", native_idx))
+                        }
                     }
                 }
 
@@ -587,11 +708,18 @@ impl Vm {
                 }
 
                 // ── Stack ──
-                Op::Pop => { self.pop(); }
-                Op::Dup => { let v = self.peek().clone(); self.push(v); }
+                Op::Pop => {
+                    self.pop();
+                }
+                Op::Dup => {
+                    let v = self.peek().clone();
+                    self.push(v);
+                }
                 Op::Swap => {
                     let len = self.stack.len();
-                    if len >= 2 { self.stack.swap(len - 1, len - 2); }
+                    if len >= 2 {
+                        self.stack.swap(len - 1, len - 2);
+                    }
                 }
 
                 // ── UI ──
@@ -606,7 +734,9 @@ impl Vm {
                     let id = self.heap.alloc(node);
                     // Attach to parent in ui_stack immediately
                     if let Some(&parent_id) = self.ui_stack.last() {
-                        if let Some(HeapObject::UiNode { children, .. }) = self.heap.get_mut(parent_id) {
+                        if let Some(HeapObject::UiNode { children, .. }) =
+                            self.heap.get_mut(parent_id)
+                        {
                             children.push(id);
                         }
                     }
@@ -639,14 +769,17 @@ impl Vm {
                     let event_name = self.const_str(event_idx);
                     let handler = self.pop();
                     if let Some(&node_id) = self.ui_stack.last() {
-                        if let Some(HeapObject::UiNode { event_handlers, .. }) = self.heap.get_mut(node_id) {
+                        if let Some(HeapObject::UiNode { event_handlers, .. }) =
+                            self.heap.get_mut(node_id)
+                        {
                             event_handlers.insert(event_name, handler);
                         }
                     }
                 }
                 Op::UiModifier => {
                     let _mod_idx = self.read_u16(fi, &mut next_ip);
-                    let _argc = code[next_ip]; next_ip += 1;
+                    let _argc = code[next_ip];
+                    next_ip += 1;
                     // TODO: apply modifier to current UI node
                 }
 
@@ -721,35 +854,89 @@ impl Vm {
     }
 
     /// Returns Some(VmResult) on error, None on success
-    fn binary_num<FI, FF>(&mut self, fi: usize, ip: usize, int_op: FI, float_op: FF) -> Option<VmResult>
-    where FI: Fn(i64, i64) -> i64, FF: Fn(f64, f64) -> f64
+    fn binary_num<FI, FF>(
+        &mut self,
+        fi: usize,
+        ip: usize,
+        int_op: FI,
+        float_op: FF,
+    ) -> Option<VmResult>
+    where
+        FI: Fn(i64, i64) -> i64,
+        FF: Fn(f64, f64) -> f64,
     {
         let b = self.pop();
         let a = self.pop();
         match (&a, &b) {
-            (Value::Int(x), Value::Int(y)) => { self.push(Value::Int(int_op(*x, *y))); None }
-            (Value::Float(x), Value::Float(y)) => { self.push(Value::Float(float_op(*x, *y))); None }
-            (Value::Int(x), Value::Float(y)) => { self.push(Value::Float(float_op(*x as f64, *y))); None }
-            (Value::Float(x), Value::Int(y)) => { self.push(Value::Float(float_op(*x, *y as f64))); None }
+            (Value::Int(x), Value::Int(y)) => {
+                self.push(Value::Int(int_op(*x, *y)));
+                None
+            }
+            (Value::Float(x), Value::Float(y)) => {
+                self.push(Value::Float(float_op(*x, *y)));
+                None
+            }
+            (Value::Int(x), Value::Float(y)) => {
+                self.push(Value::Float(float_op(*x as f64, *y)));
+                None
+            }
+            (Value::Float(x), Value::Int(y)) => {
+                self.push(Value::Float(float_op(*x, *y as f64)));
+                None
+            }
             // Tolerate Null in arithmetic → Null
-            (Value::Null, _) | (_, Value::Null) => { self.push(Value::Null); None }
-            _ => Some(self.err(fi, ip, &format!("expected numbers, got {} and {}", a.type_name(), b.type_name()))),
+            (Value::Null, _) | (_, Value::Null) => {
+                self.push(Value::Null);
+                None
+            }
+            _ => Some(self.err(
+                fi,
+                ip,
+                &format!(
+                    "expected numbers, got {} and {}",
+                    a.type_name(),
+                    b.type_name()
+                ),
+            )),
         }
     }
 
     /// Returns Some(VmResult) on error, None on success
-    fn binary_cmp<FI, FF>(&mut self, fi: usize, ip: usize, int_op: FI, float_op: FF) -> Option<VmResult>
-    where FI: Fn(i64, i64) -> bool, FF: Fn(f64, f64) -> bool
+    fn binary_cmp<FI, FF>(
+        &mut self,
+        fi: usize,
+        ip: usize,
+        int_op: FI,
+        float_op: FF,
+    ) -> Option<VmResult>
+    where
+        FI: Fn(i64, i64) -> bool,
+        FF: Fn(f64, f64) -> bool,
     {
         let b = self.pop();
         let a = self.pop();
         match (&a, &b) {
-            (Value::Int(x), Value::Int(y)) => { self.push(Value::Bool(int_op(*x, *y))); None }
-            (Value::Float(x), Value::Float(y)) => { self.push(Value::Bool(float_op(*x, *y))); None }
-            (Value::Int(x), Value::Float(y)) => { self.push(Value::Bool(float_op(*x as f64, *y))); None }
-            (Value::Float(x), Value::Int(y)) => { self.push(Value::Bool(float_op(*x, *y as f64))); None }
+            (Value::Int(x), Value::Int(y)) => {
+                self.push(Value::Bool(int_op(*x, *y)));
+                None
+            }
+            (Value::Float(x), Value::Float(y)) => {
+                self.push(Value::Bool(float_op(*x, *y)));
+                None
+            }
+            (Value::Int(x), Value::Float(y)) => {
+                self.push(Value::Bool(float_op(*x as f64, *y)));
+                None
+            }
+            (Value::Float(x), Value::Int(y)) => {
+                self.push(Value::Bool(float_op(*x, *y as f64)));
+                None
+            }
             // Tolerate Null in comparisons → always false
-            (Value::Null, _) | (_, Value::Null) => { self.push(Value::Bool(false)); None }
+            (Value::Null, _) | (_, Value::Null) => {
+                self.push(Value::Bool(false));
+                None
+            }
             _ => Some(self.err(fi, ip, "comparison requires numbers")),
         }
     }
@@ -764,18 +951,401 @@ impl Vm {
         VmResult::RuntimeError(format!("[line {}] in {}: {}", line, fname, msg))
     }
 
+    fn resolve_builtin_global(&mut self, name: &str) -> Option<Value> {
+        if let Some(native_idx) = self.natives.find_global(name) {
+            return Some(Value::NativeRef(native_idx));
+        }
+
+        let module = match name {
+            "Math" => Some("math"),
+            "System" => Some("system"),
+            "Log" => Some("log"),
+            _ => None,
+        }?;
+
+        let namespace_id = self.heap.alloc(HeapObject::NativeNamespace {
+            module: module.into(),
+        });
+        Some(Value::ObjRef(namespace_id))
+    }
+
+    fn resolve_field_value(&mut self, obj: Value, name: &str) -> Value {
+        match obj {
+            Value::Str(_) => {
+                if Self::is_string_method(name) {
+                    self.bind_method(obj, name)
+                } else {
+                    Value::Null
+                }
+            }
+            Value::ObjRef(id) => {
+                if let Some(value) = match self.heap.get(id) {
+                    Some(HeapObject::Instance { fields, .. }) => fields.get(name).cloned(),
+                    Some(HeapObject::UiNode { props, .. }) => props.get(name).cloned(),
+                    _ => None,
+                } {
+                    return value;
+                }
+
+                if let Some(module) = match self.heap.get(id) {
+                    Some(HeapObject::NativeNamespace { module }) => Some(module.clone()),
+                    _ => None,
+                } {
+                    return self
+                        .natives
+                        .find(module.as_ref(), name)
+                        .map(Value::NativeRef)
+                        .unwrap_or(Value::Null);
+                }
+
+                if matches!(self.heap.get(id), Some(HeapObject::List(_))) && Self::is_list_method(name)
+                {
+                    return self.bind_method(Value::ObjRef(id), name);
+                }
+
+                if matches!(self.heap.get(id), Some(HeapObject::Map(_))) && Self::is_map_method(name)
+                {
+                    return self.bind_method(Value::ObjRef(id), name);
+                }
+
+                Value::Null
+            }
+            _ => Value::Null,
+        }
+    }
+
+    fn bind_method(&mut self, receiver: Value, method: &str) -> Value {
+        let id = self.heap.alloc(HeapObject::BoundMethod {
+            receiver,
+            method: method.into(),
+        });
+        Value::ObjRef(id)
+    }
+
+    fn resolve_callable_object(&self, id: u32) -> CallableTarget {
+        match self.heap.get(id) {
+            Some(HeapObject::Closure { func_id, upvalues }) => {
+                CallableTarget::Closure(*func_id, upvalues.clone())
+            }
+            Some(HeapObject::BoundMethod { receiver, method }) => {
+                CallableTarget::BoundMethod(receiver.clone(), method.clone())
+            }
+            _ => CallableTarget::None,
+        }
+    }
+
+    fn call_bound_method(
+        &mut self,
+        receiver: &Value,
+        method: &str,
+        args: &[Value],
+    ) -> Result<Value, String> {
+        if let Some(text) = receiver.as_str() {
+            return self.call_string_method(text, method, args);
+        }
+
+        if let Value::ObjRef(id) = receiver {
+            if matches!(self.heap.get(*id), Some(HeapObject::List(_))) {
+                return self.call_list_method(*id, method, args);
+            }
+            if matches!(self.heap.get(*id), Some(HeapObject::Map(_))) {
+                return self.call_map_method(*id, method, args);
+            }
+        }
+
+        Err(format!("method '{method}' is not available on {}", receiver.type_name()))
+    }
+
+    fn call_string_method(
+        &mut self,
+        text: &str,
+        method: &str,
+        args: &[Value],
+    ) -> Result<Value, String> {
+        match method {
+            "length" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Int(text.chars().count() as i64))
+            }
+            "trim" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Str(text.trim().into()))
+            }
+            "contains" => {
+                Self::expect_arg_count(method, args, 1)?;
+                Ok(Value::Bool(text.contains(Self::expect_string_arg(method, args, 0)?)))
+            }
+            "startsWith" => {
+                Self::expect_arg_count(method, args, 1)?;
+                Ok(Value::Bool(text.starts_with(Self::expect_string_arg(method, args, 0)?)))
+            }
+            "endsWith" => {
+                Self::expect_arg_count(method, args, 1)?;
+                Ok(Value::Bool(text.ends_with(Self::expect_string_arg(method, args, 0)?)))
+            }
+            "replace" => {
+                Self::expect_arg_count(method, args, 2)?;
+                Ok(Value::Str(
+                    text.replace(
+                        Self::expect_string_arg(method, args, 0)?,
+                        Self::expect_string_arg(method, args, 1)?,
+                    )
+                    .into(),
+                ))
+            }
+            "split" => {
+                Self::expect_arg_count(method, args, 1)?;
+                let delimiter = Self::expect_string_arg(method, args, 0)?;
+                let parts: Vec<Value> = if delimiter.is_empty() {
+                    text.chars()
+                        .map(|part| Value::Str(part.to_string().into()))
+                        .collect()
+                } else {
+                    text.split(delimiter)
+                        .map(|part| Value::Str(part.into()))
+                        .collect()
+                };
+                Ok(Value::ObjRef(self.heap.alloc(HeapObject::List(parts))))
+            }
+            "toUpperCase" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Str(text.to_uppercase().into()))
+            }
+            "toLowerCase" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Str(text.to_lowercase().into()))
+            }
+            "reversed" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Str(text.chars().rev().collect::<String>().into()))
+            }
+            "isEmpty" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Bool(text.is_empty()))
+            }
+            "isNotEmpty" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Bool(!text.is_empty()))
+            }
+            "substring" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err("substring: expected start and optional end".into());
+                }
+                let start = Self::expect_int_arg(method, args, 0)?.max(0) as usize;
+                let end = if args.len() == 2 {
+                    Self::expect_int_arg(method, args, 1)?.max(0) as usize
+                } else {
+                    text.chars().count()
+                };
+                if end <= start {
+                    return Ok(Value::Str("".into()));
+                }
+                let result: String = text
+                    .chars()
+                    .skip(start)
+                    .take(end.saturating_sub(start))
+                    .collect();
+                Ok(Value::Str(result.into()))
+            }
+            _ => Err(format!("unknown String method '{method}'")),
+        }
+    }
+
+    fn call_list_method(&mut self, id: u32, method: &str, args: &[Value]) -> Result<Value, String> {
+        let items = match self.heap.get(id) {
+            Some(HeapObject::List(items)) => items.clone(),
+            _ => return Err("list receiver missing".into()),
+        };
+
+        match method {
+            "length" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Int(items.len() as i64))
+            }
+            "get" => {
+                Self::expect_arg_count(method, args, 1)?;
+                let index = Self::expect_int_arg(method, args, 0)?;
+                if index < 0 {
+                    return Ok(Value::Null);
+                }
+                Ok(items.get(index as usize).cloned().unwrap_or(Value::Null))
+            }
+            "contains" => {
+                Self::expect_arg_count(method, args, 1)?;
+                Ok(Value::Bool(items.iter().any(|item| item == &args[0])))
+            }
+            "drop" => {
+                Self::expect_arg_count(method, args, 1)?;
+                let count = Self::expect_int_arg(method, args, 0)?.max(0) as usize;
+                let remaining = items.into_iter().skip(count).collect();
+                Ok(Value::ObjRef(self.heap.alloc(HeapObject::List(remaining))))
+            }
+            "dropLast" => {
+                Self::expect_arg_count(method, args, 1)?;
+                let count = Self::expect_int_arg(method, args, 0)?.max(0) as usize;
+                let keep = items.len().saturating_sub(count);
+                let remaining = items.into_iter().take(keep).collect();
+                Ok(Value::ObjRef(self.heap.alloc(HeapObject::List(remaining))))
+            }
+            "join" => {
+                Self::expect_arg_count(method, args, 1)?;
+                let separator = Self::expect_string_arg(method, args, 0)?;
+                let joined = items
+                    .iter()
+                    .map(|item| format!("{item}"))
+                    .collect::<Vec<_>>()
+                    .join(separator);
+                Ok(Value::Str(joined.into()))
+            }
+            "first" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(items.first().cloned().unwrap_or(Value::Null))
+            }
+            "last" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(items.last().cloned().unwrap_or(Value::Null))
+            }
+            "isEmpty" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Bool(items.is_empty()))
+            }
+            "isNotEmpty" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Bool(!items.is_empty()))
+            }
+            _ => Err(format!("unknown List method '{method}'")),
+        }
+    }
+
+    fn call_map_method(&self, id: u32, method: &str, args: &[Value]) -> Result<Value, String> {
+        let pairs = match self.heap.get(id) {
+            Some(HeapObject::Map(pairs)) => pairs,
+            _ => return Err("map receiver missing".into()),
+        };
+
+        match method {
+            "length" => {
+                Self::expect_arg_count(method, args, 0)?;
+                Ok(Value::Int(pairs.len() as i64))
+            }
+            "containsKey" => {
+                Self::expect_arg_count(method, args, 1)?;
+                Ok(Value::Bool(pairs.iter().any(|(key, _)| key == &args[0])))
+            }
+            "get" => {
+                Self::expect_arg_count(method, args, 1)?;
+                Ok(pairs
+                    .iter()
+                    .find(|(key, _)| key == &args[0])
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or(Value::Null))
+            }
+            _ => Err(format!("unknown Map method '{method}'")),
+        }
+    }
+
+    fn is_string_method(name: &str) -> bool {
+        matches!(
+            name,
+            "length"
+                | "trim"
+                | "contains"
+                | "startsWith"
+                | "endsWith"
+                | "replace"
+                | "split"
+                | "toUpperCase"
+                | "toLowerCase"
+                | "substring"
+                | "reversed"
+                | "isEmpty"
+                | "isNotEmpty"
+        )
+    }
+
+    fn is_list_method(name: &str) -> bool {
+        matches!(
+            name,
+            "length"
+                | "get"
+                | "contains"
+                | "drop"
+                | "dropLast"
+                | "join"
+                | "first"
+                | "last"
+                | "isEmpty"
+                | "isNotEmpty"
+        )
+    }
+
+    fn is_map_method(name: &str) -> bool {
+        matches!(name, "length" | "get" | "containsKey")
+    }
+
+    fn expect_arg_count(method: &str, args: &[Value], expected: usize) -> Result<(), String> {
+        if args.len() == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "{method}: expected {expected} argument(s), got {}",
+                args.len()
+            ))
+        }
+    }
+
+    fn expect_string_arg<'a>(
+        method: &str,
+        args: &'a [Value],
+        index: usize,
+    ) -> Result<&'a str, String> {
+        match args.get(index) {
+            Some(Value::Str(text)) => Ok(text),
+            _ => Err(format!("{method}: expected string argument {}", index + 1)),
+        }
+    }
+
+    fn expect_int_arg(method: &str, args: &[Value], index: usize) -> Result<i64, String> {
+        match args.get(index) {
+            Some(Value::Int(value)) => Ok(*value),
+            _ => Err(format!("{method}: expected integer argument {}", index + 1)),
+        }
+    }
+
     fn run_gc(&mut self) {
         // Mark roots: stack values + globals
-        let stack_refs: Vec<u32> = self.stack.iter().filter_map(|v| {
-            if let Value::ObjRef(id) = v { Some(*id) } else { None }
-        }).collect();
-        let global_refs: Vec<u32> = self.globals.values().filter_map(|v| {
-            if let Value::ObjRef(id) = v { Some(*id) } else { None }
-        }).collect();
+        let stack_refs: Vec<u32> = self
+            .stack
+            .iter()
+            .filter_map(|v| {
+                if let Value::ObjRef(id) = v {
+                    Some(*id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let global_refs: Vec<u32> = self
+            .globals
+            .values()
+            .filter_map(|v| {
+                if let Value::ObjRef(id) = v {
+                    Some(*id)
+                } else {
+                    None
+                }
+            })
+            .collect();
 
-        for id in stack_refs { self.heap.mark(id); }
-        for id in global_refs { self.heap.mark(id); }
-        if let Some(ui) = self.ui_root { self.heap.mark(ui); }
+        for id in stack_refs {
+            self.heap.mark(id);
+        }
+        for id in global_refs {
+            self.heap.mark(id);
+        }
+        if let Some(ui) = self.ui_root {
+            self.heap.mark(ui);
+        }
 
         self.heap.sweep();
     }
@@ -783,6 +1353,16 @@ impl Vm {
     /// Fire an event handler on a UI node by name.
     /// Returns Ok if handler found and executed, RuntimeError otherwise.
     pub fn fire_event(&mut self, node_id: u32, event_name: &str) -> VmResult {
+        self.fire_event_with_args(node_id, event_name, &[])
+    }
+
+    /// Fire an event handler with payload arguments on a UI node by name.
+    pub fn fire_event_with_args(
+        &mut self,
+        node_id: u32,
+        event_name: &str,
+        args: &[Value],
+    ) -> VmResult {
         // Look up the event handler on the node
         let handler = match self.heap.get(node_id) {
             Some(HeapObject::UiNode { event_handlers, .. }) => {
@@ -794,6 +1374,9 @@ impl Vm {
         match handler {
             Some(Value::FuncRef(func_idx)) => {
                 let base = self.stack.len();
+                for arg in args {
+                    self.stack.push(arg.clone());
+                }
                 self.frames.push(CallFrame {
                     func_idx,
                     ip: 0,
@@ -804,8 +1387,9 @@ impl Vm {
             Some(Value::ObjRef(closure_id)) => {
                 // Closure stored as ObjRef - extract func_idx and upvalues
                 let closure_info = match self.heap.get(closure_id) {
-                    Some(HeapObject::Closure { func_id, upvalues, .. }) =>
-                        Some((*func_id, upvalues.clone())),
+                    Some(HeapObject::Closure {
+                        func_id, upvalues, ..
+                    }) => Some((*func_id, upvalues.clone())),
                     _ => None,
                 };
                 if let Some((fi, upvalues)) = closure_info {
@@ -813,6 +1397,9 @@ impl Vm {
                     // Push upvalues as locals (captured variables)
                     for uv in &upvalues {
                         self.stack.push(uv.clone());
+                    }
+                    for arg in args {
+                        self.stack.push(arg.clone());
                     }
                     self.frames.push(CallFrame {
                         func_idx: fi,
@@ -863,7 +1450,9 @@ impl Vm {
                     }
                 }
             }
-            if view_func_idx.is_some() { break; }
+            if view_func_idx.is_some() {
+                break;
+            }
         }
 
         let func_idx = match view_func_idx {
@@ -873,7 +1462,11 @@ impl Vm {
 
         let base = self.stack.len();
         self.stack.push(Value::Null); // self placeholder
-        self.frames.push(CallFrame { func_idx, ip: 0, base });
+        self.frames.push(CallFrame {
+            func_idx,
+            ip: 0,
+            base,
+        });
         self.execute()
     }
 
@@ -888,7 +1481,12 @@ impl Vm {
     fn dump_ui_node(&self, id: u32, indent: usize) -> String {
         let pad = "  ".repeat(indent);
         match self.heap.get(id) {
-            Some(HeapObject::UiNode { component_id, props, children, .. }) => {
+            Some(HeapObject::UiNode {
+                component_id,
+                props,
+                children,
+                ..
+            }) => {
                 let comp_name = self.const_str(*component_id);
                 let mut s = format!("{pad}<{comp_name}");
                 for (k, v) in props {
@@ -906,6 +1504,257 @@ impl Vm {
                 s
             }
             _ => format!("{pad}<unknown@{id} />\n"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumi_bytecode::chunk::{Constant, FuncChunk, Module};
+
+    fn run_script(builder: impl FnOnce(&mut Module, &mut FuncChunk)) -> VmResult {
+        let mut module = Module::new();
+        let name_idx = module.add_string("<script>");
+        let mut func = FuncChunk::new(name_idx, 0);
+        builder(&mut module, &mut func);
+        let entry = module.add_function(func);
+        module.entry = entry;
+        let mut vm = Vm::new(module);
+        vm.run()
+    }
+
+    #[test]
+    fn resolves_global_native_function() {
+        let result = run_script(|module, func| {
+            let to_string = module.add_string("toString");
+            let value = module.add_constant(Constant::Int(42));
+            func.emit_op_u16(Op::LoadGlobal, to_string);
+            func.emit_op_u16(Op::Const, value);
+            func.emit_op_u8(Op::Call, 1);
+            func.emit_op(Op::Return);
+        });
+
+        match result {
+            VmResult::Ok(Value::Str(text)) => assert_eq!(&*text, "42"),
+            other => panic!("expected string result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn calls_bound_string_method() {
+        let result = run_script(|module, func| {
+            let source = module.add_string("  LumiOS  ");
+            let trim = module.add_string("trim");
+            func.emit_op_u16(Op::Const, source);
+            func.emit_op_u16(Op::GetField, trim);
+            func.emit_op_u8(Op::Call, 0);
+            func.emit_op(Op::Return);
+        });
+
+        match result {
+            VmResult::Ok(Value::Str(text)) => assert_eq!(&*text, "LumiOS"),
+            other => panic!("expected trimmed string, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn calls_bound_list_method() {
+        let result = run_script(|module, func| {
+            let ten = module.add_constant(Constant::Int(10));
+            let twenty = module.add_constant(Constant::Int(20));
+            let get = module.add_string("get");
+            let index = module.add_constant(Constant::Int(1));
+            func.emit_op_u16(Op::Const, ten);
+            func.emit_op_u16(Op::Const, twenty);
+            func.emit_op_u16(Op::NewList, 2);
+            func.emit_op_u16(Op::GetField, get);
+            func.emit_op_u16(Op::Const, index);
+            func.emit_op_u8(Op::Call, 1);
+            func.emit_op(Op::Return);
+        });
+
+        match result {
+            VmResult::Ok(Value::Int(value)) => assert_eq!(value, 20),
+            other => panic!("expected list item, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolves_math_namespace_method() {
+        let result = run_script(|module, func| {
+            let math = module.add_string("Math");
+            let sqrt = module.add_string("sqrt");
+            let arg = module.add_constant(Constant::Int(9));
+            func.emit_op_u16(Op::LoadGlobal, math);
+            func.emit_op_u16(Op::GetField, sqrt);
+            func.emit_op_u16(Op::Const, arg);
+            func.emit_op_u8(Op::Call, 1);
+            func.emit_op(Op::Return);
+        });
+
+        match result {
+            VmResult::Ok(Value::Float(value)) => assert!((value - 3.0).abs() < f64::EPSILON),
+            other => panic!("expected sqrt result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolves_system_namespace_method() {
+        let result = run_script(|module, func| {
+            let system = module.add_string("System");
+            let default_socket_path = module.add_string("defaultSocketPath");
+            func.emit_op_u16(Op::LoadGlobal, system);
+            func.emit_op_u16(Op::GetField, default_socket_path);
+            func.emit_op_u8(Op::Call, 0);
+            func.emit_op(Op::Return);
+        });
+
+        match result {
+            VmResult::Ok(Value::Str(text)) => assert_eq!(&*text, "/run/lumid.sock"),
+            other => panic!("expected socket path, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn splits_string_into_list_items() {
+        let result = run_script(|module, func| {
+            let source = module.add_string("home/user/docs");
+            let split = module.add_string("split");
+            let get = module.add_string("get");
+            let separator = module.add_string("/");
+            let index = module.add_constant(Constant::Int(1));
+            func.emit_op_u16(Op::Const, source);
+            func.emit_op_u16(Op::GetField, split);
+            func.emit_op_u16(Op::Const, separator);
+            func.emit_op_u8(Op::Call, 1);
+            func.emit_op_u16(Op::GetField, get);
+            func.emit_op_u16(Op::Const, index);
+            func.emit_op_u8(Op::Call, 1);
+            func.emit_op(Op::Return);
+        });
+
+        match result {
+            VmResult::Ok(Value::Str(text)) => assert_eq!(&*text, "user"),
+            other => panic!("expected split result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn concatenates_lists_via_add() {
+        let result = run_script(|module, func| {
+            let one = module.add_constant(Constant::Int(1));
+            let two = module.add_constant(Constant::Int(2));
+            let three = module.add_constant(Constant::Int(3));
+            let length = module.add_string("length");
+            func.emit_op_u16(Op::Const, one);
+            func.emit_op_u16(Op::Const, two);
+            func.emit_op_u16(Op::NewList, 2);
+            func.emit_op_u16(Op::Const, three);
+            func.emit_op_u16(Op::NewList, 1);
+            func.emit_op(Op::Add);
+            func.emit_op_u16(Op::GetField, length);
+            func.emit_op_u8(Op::Call, 0);
+            func.emit_op(Op::Return);
+        });
+
+        match result {
+            VmResult::Ok(Value::Int(value)) => assert_eq!(value, 3),
+            other => panic!("expected concatenated list length, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn drops_tail_and_joins_list() {
+        let result = run_script(|module, func| {
+            let home = module.add_string("home");
+            let user = module.add_string("user");
+            let docs = module.add_string("docs");
+            let drop_last = module.add_string("dropLast");
+            let join = module.add_string("join");
+            let slash = module.add_string("/");
+            let count = module.add_constant(Constant::Int(1));
+            func.emit_op_u16(Op::Const, home);
+            func.emit_op_u16(Op::Const, user);
+            func.emit_op_u16(Op::Const, docs);
+            func.emit_op_u16(Op::NewList, 3);
+            func.emit_op_u16(Op::GetField, drop_last);
+            func.emit_op_u16(Op::Const, count);
+            func.emit_op_u8(Op::Call, 1);
+            func.emit_op_u16(Op::GetField, join);
+            func.emit_op_u16(Op::Const, slash);
+            func.emit_op_u8(Op::Call, 1);
+            func.emit_op(Op::Return);
+        });
+
+        match result {
+            VmResult::Ok(Value::Str(text)) => assert_eq!(&*text, "home/user"),
+            other => panic!("expected joined path, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn closure_call_preserves_upvalues_and_args() {
+        let mut module = Module::new();
+
+        let lambda_name = module.add_string("<lambda>");
+        let prefix = module.add_string("Lumi:");
+        let suffix = module.add_string("Browser");
+        let mut lambda = FuncChunk::new(lambda_name, 1);
+        lambda.emit_op_u16(Op::LoadLocal, 0);
+        lambda.emit_op_u16(Op::LoadLocal, 1);
+        lambda.emit_op(Op::Add);
+        lambda.emit_op(Op::Return);
+        let lambda_idx = module.add_function(lambda);
+
+        let script_name = module.add_string("<script>");
+        let mut script = FuncChunk::new(script_name, 0);
+        script.emit_op_u16(Op::Const, prefix);
+        script.emit_op_u16(Op::Closure, lambda_idx);
+        script.emit(1);
+        script.emit_op_u16(Op::Const, suffix);
+        script.emit_op_u8(Op::Call, 1);
+        script.emit_op(Op::Return);
+        let entry = module.add_function(script);
+        module.entry = entry;
+
+        let mut vm = Vm::new(module);
+        match vm.run() {
+            VmResult::Ok(Value::Str(text)) => assert_eq!(&*text, "Lumi:Browser"),
+            other => panic!("expected closure result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn fire_event_with_args_passes_payload_to_handler() {
+        let mut module = Module::new();
+
+        let script_name = module.add_string("<script>");
+        let script = FuncChunk::new(script_name, 0);
+        let entry = module.add_function(script);
+        module.entry = entry;
+
+        let lambda_name = module.add_string("<lambda>");
+        let mut handler = FuncChunk::new(lambda_name, 1);
+        handler.emit_op_u16(Op::LoadLocal, 0);
+        handler.emit_op(Op::Return);
+        let handler_idx = module.add_function(handler);
+
+        let mut vm = Vm::new(module);
+        let closure_id = vm.heap.alloc(HeapObject::Closure {
+            func_id: handler_idx,
+            upvalues: Vec::new(),
+        });
+        let node_id = vm.heap.alloc(HeapObject::UiNode {
+            component_id: script_name,
+            props: HashMap::new(),
+            children: Vec::new(),
+            event_handlers: HashMap::from([("onChanged".into(), Value::ObjRef(closure_id))]),
+        });
+
+        match vm.fire_event_with_args(node_id, "onChanged", &[Value::Str("search".into())]) {
+            VmResult::Ok(Value::Str(text)) => assert_eq!(&*text, "search"),
+            other => panic!("expected event payload, got {other:?}"),
         }
     }
 }

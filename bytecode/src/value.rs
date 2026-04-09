@@ -36,7 +36,10 @@ impl Value {
     }
 
     pub fn as_int(&self) -> Option<i64> {
-        match self { Value::Int(n) => Some(*n), _ => None }
+        match self {
+            Value::Int(n) => Some(*n),
+            _ => None,
+        }
     }
 
     pub fn as_float(&self) -> Option<f64> {
@@ -48,7 +51,10 @@ impl Value {
     }
 
     pub fn as_str(&self) -> Option<&str> {
-        match self { Value::Str(s) => Some(s), _ => None }
+        match self {
+            Value::Str(s) => Some(s),
+            _ => None,
+        }
     }
 
     pub fn type_name(&self) -> &'static str {
@@ -107,15 +113,16 @@ pub enum HeapObject {
     /// Map (key-value store)
     Map(Vec<(Value, Value)>),
     /// Closure (captured upvalues)
-    Closure {
-        func_id: u16,
-        upvalues: Vec<Value>,
-    },
+    Closure { func_id: u16, upvalues: Vec<Value> },
+    /// Bound method awaiting invocation
+    BoundMethod { receiver: Value, method: Box<str> },
+    /// Native namespace object such as Math/System/Log
+    NativeNamespace { module: Box<str> },
     /// UI Node (component tree node)
     UiNode {
         component_id: u16,
         props: HashMap<Box<str>, Value>,
-        children: Vec<u32>, // ObjRef indices
+        children: Vec<u32>,                       // ObjRef indices
         event_handlers: HashMap<Box<str>, Value>, // event name → closure
     },
 }

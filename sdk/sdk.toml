@@ -314,6 +314,20 @@ kind = "class"
 children = ["debug(msg)", "info(msg)", "warn(msg)", "error(msg,err)"]
 
 [[lib]]
+name = "lumi.system"
+desc = "LumiOS system services and event bridge"
+
+[[lib.entries]]
+name = "System"
+kind = "class"
+children = [
+  "defaultSocketPath()",
+  "publishEvent(channel,eventType,source,payload,socketPath?)",
+  "publishStateUpdated(source,payload)",
+  "publishStateRejected(source,payload)"
+]
+
+[[lib]]
 name = "lumi.graphics"
 desc = "2D/3D graphics"
 

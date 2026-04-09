@@ -10,8 +10,6 @@
 //!   - class_count: u16
 //!   - classes: [ClassDef...]
 
-use crate::value::Value;
-
 /// A constant in the constant pool
 #[derive(Debug, Clone)]
 pub enum Constant {
@@ -110,7 +108,9 @@ impl FuncChunk {
     pub fn line_at(&self, offset: u32) -> u32 {
         let mut line = 0;
         for &(off, l) in &self.line_map {
-            if off > offset { break; }
+            if off > offset {
+                break;
+            }
             line = l;
         }
         line
@@ -164,7 +164,9 @@ impl Module {
         if let Constant::Str(ref s) = c {
             for (i, existing) in self.constants.iter().enumerate() {
                 if let Constant::Str(ref es) = existing {
-                    if es == s { return i as u16; }
+                    if es == s {
+                        return i as u16;
+                    }
                 }
             }
         }
@@ -247,14 +249,18 @@ impl Module {
             buf.extend(&cls.name_idx.to_le_bytes());
             buf.extend(&cls.parent_idx.to_le_bytes());
             buf.extend(&(cls.fields.len() as u16).to_le_bytes());
-            for &f in &cls.fields { buf.extend(&f.to_le_bytes()); }
+            for &f in &cls.fields {
+                buf.extend(&f.to_le_bytes());
+            }
             buf.extend(&(cls.methods.len() as u16).to_le_bytes());
             for &(n, f) in &cls.methods {
                 buf.extend(&n.to_le_bytes());
                 buf.extend(&f.to_le_bytes());
             }
             buf.extend(&(cls.annotations.len() as u16).to_le_bytes());
-            for &a in &cls.annotations { buf.extend(&a.to_le_bytes()); }
+            for &a in &cls.annotations {
+                buf.extend(&a.to_le_bytes());
+            }
         }
 
         buf
@@ -262,29 +268,47 @@ impl Module {
 
     /// Deserialize module from bytes
     pub fn deserialize(data: &[u8]) -> Result<Self, String> {
-        let mut pos = 0;
+        let mut pos = 4;
         let read_u8 = |p: &mut usize| -> Result<u8, String> {
-            if *p >= data.len() { return Err("unexpected EOF".into()); }
-            let v = data[*p]; *p += 1; Ok(v)
+            if *p >= data.len() {
+                return Err("unexpected EOF".into());
+            }
+            let v = data[*p];
+            *p += 1;
+            Ok(v)
         };
         let read_u16 = |p: &mut usize| -> Result<u16, String> {
-            if *p + 2 > data.len() { return Err("unexpected EOF".into()); }
-            let v = u16::from_le_bytes([data[*p], data[*p + 1]]); *p += 2; Ok(v)
+            if *p + 2 > data.len() {
+                return Err("unexpected EOF".into());
+            }
+            let v = u16::from_le_bytes([data[*p], data[*p + 1]]);
+            *p += 2;
+            Ok(v)
         };
         let read_u32 = |p: &mut usize| -> Result<u32, String> {
-            if *p + 4 > data.len() { return Err("unexpected EOF".into()); }
-            let v = u32::from_le_bytes([data[*p], data[*p+1], data[*p+2], data[*p+3]]); *p += 4; Ok(v)
+            if *p + 4 > data.len() {
+                return Err("unexpected EOF".into());
+            }
+            let v = u32::from_le_bytes([data[*p], data[*p + 1], data[*p + 2], data[*p + 3]]);
+            *p += 4;
+            Ok(v)
         };
         let read_i64 = |p: &mut usize| -> Result<i64, String> {
-            if *p + 8 > data.len() { return Err("unexpected EOF".into()); }
+            if *p + 8 > data.len() {
+                return Err("unexpected EOF".into());
+            }
             let mut b = [0u8; 8];
-            b.copy_from_slice(&data[*p..*p+8]); *p += 8;
+            b.copy_from_slice(&data[*p..*p + 8]);
+            *p += 8;
             Ok(i64::from_le_bytes(b))
         };
         let read_f64 = |p: &mut usize| -> Result<f64, String> {
-            if *p + 8 > data.len() { return Err("unexpected EOF".into()); }
+            if *p + 8 > data.len() {
+                return Err("unexpected EOF".into());
+            }
             let mut b = [0u8; 8];
-            b.copy_from_slice(&data[*p..*p+8]); *p += 8;
+            b.copy_from_slice(&data[*p..*p + 8]);
+            *p += 8;
             Ok(f64::from_le_bytes(b))
         };
 
@@ -292,16 +316,19 @@ impl Module {
         if data.len() < 5 || &data[0..4] != b"LSBC" {
             return Err("invalid LSBC magic".into());
         }
-        pos = 4;
         let version = read_u8(&mut pos)?;
-        if version != 0x01 { return Err(format!("unsupported LSBC version {version}")); }
+        if version != 0x01 {
+            return Err(format!("unsupported LSBC version {version}"));
+        }
 
         let entry = read_u16(&mut pos)?;
 
         // Imports
         let import_count = read_u16(&mut pos)?;
         let mut imports = Vec::new();
-        for _ in 0..import_count { imports.push(read_u16(&mut pos)?); }
+        for _ in 0..import_count {
+            imports.push(read_u16(&mut pos)?);
+        }
 
         // Constants
         let const_count = read_u16(&mut pos)?;
@@ -313,8 +340,10 @@ impl Module {
                 0x02 => constants.push(Constant::Float(read_f64(&mut pos)?)),
                 0x03 => {
                     let len = read_u32(&mut pos)? as usize;
-                    if pos + len > data.len() { return Err("string overflow".into()); }
-                    let s = std::str::from_utf8(&data[pos..pos+len])
+                    if pos + len > data.len() {
+                        return Err("string overflow".into());
+                    }
+                    let s = std::str::from_utf8(&data[pos..pos + len])
                         .map_err(|e| format!("invalid utf8: {e}"))?;
                     constants.push(Constant::Str(s.into()));
                     pos += len;
@@ -332,8 +361,10 @@ impl Module {
             let locals = read_u16(&mut pos)?;
             let upvalue_count = read_u8(&mut pos)?;
             let code_len = read_u32(&mut pos)? as usize;
-            if pos + code_len > data.len() { return Err("code overflow".into()); }
-            let code = data[pos..pos+code_len].to_vec();
+            if pos + code_len > data.len() {
+                return Err("code overflow".into());
+            }
+            let code = data[pos..pos + code_len].to_vec();
             pos += code_len;
             let lm_count = read_u16(&mut pos)?;
             let mut line_map = Vec::new();
@@ -342,7 +373,14 @@ impl Module {
                 let line = read_u32(&mut pos)?;
                 line_map.push((off, line));
             }
-            functions.push(FuncChunk { name_idx, arity, locals, upvalue_count, code, line_map });
+            functions.push(FuncChunk {
+                name_idx,
+                arity,
+                locals,
+                upvalue_count,
+                code,
+                line_map,
+            });
         }
 
         // Classes
@@ -353,7 +391,9 @@ impl Module {
             let parent_idx = read_u16(&mut pos)?;
             let field_count = read_u16(&mut pos)?;
             let mut fields = Vec::new();
-            for _ in 0..field_count { fields.push(read_u16(&mut pos)?); }
+            for _ in 0..field_count {
+                fields.push(read_u16(&mut pos)?);
+            }
             let method_count = read_u16(&mut pos)?;
             let mut methods = Vec::new();
             for _ in 0..method_count {
@@ -363,11 +403,25 @@ impl Module {
             }
             let ann_count = read_u16(&mut pos)?;
             let mut annotations = Vec::new();
-            for _ in 0..ann_count { annotations.push(read_u16(&mut pos)?); }
-            classes.push(ClassDef { name_idx, parent_idx, fields, methods, annotations });
+            for _ in 0..ann_count {
+                annotations.push(read_u16(&mut pos)?);
+            }
+            classes.push(ClassDef {
+                name_idx,
+                parent_idx,
+                fields,
+                methods,
+                annotations,
+            });
         }
 
-        Ok(Module { constants, functions, classes, entry, imports })
+        Ok(Module {
+            constants,
+            functions,
+            classes,
+            entry,
+            imports,
+        })
     }
 }
 
@@ -380,77 +434,136 @@ pub fn disassemble(func: &FuncChunk, constants: &[Constant]) -> String {
     } else {
         format!("<func#{}>", func.name_idx)
     };
-    s.push_str(&format!("== {} (arity={}, locals={}) ==\n", name, func.arity, func.locals));
+    s.push_str(&format!(
+        "== {} (arity={}, locals={}) ==\n",
+        name, func.arity, func.locals
+    ));
 
     let code = &func.code;
     let mut i = 0;
     while i < code.len() {
         let off = i;
-        let byte = code[i]; i += 1;
+        let byte = code[i];
+        i += 1;
         let op = Op::from_byte(byte);
-        let op_name = if let Some(ref o) = op { format!("{:?}", o) } else { format!("UNKNOWN(0x{:02X})", byte) };
+        let op_name = if let Some(ref o) = op {
+            format!("{:?}", o)
+        } else {
+            format!("UNKNOWN(0x{:02X})", byte)
+        };
 
         let operand_str = match op {
-            Some(Op::Const | Op::LoadLocal | Op::StoreLocal | Op::LoadGlobal | Op::StoreGlobal
-                | Op::LoadUpvalue | Op::StoreUpvalue | Op::GetField | Op::SetField
-                | Op::NewInstance | Op::NewList | Op::NewMap | Op::UiBegin | Op::UiProp | Op::UiEvent) => {
+            Some(
+                Op::Const
+                | Op::LoadLocal
+                | Op::StoreLocal
+                | Op::LoadGlobal
+                | Op::StoreGlobal
+                | Op::LoadUpvalue
+                | Op::StoreUpvalue
+                | Op::GetField
+                | Op::SetField
+                | Op::NewInstance
+                | Op::NewList
+                | Op::NewMap
+                | Op::UiBegin
+                | Op::UiProp
+                | Op::UiEvent,
+            ) => {
                 if i + 2 <= code.len() {
-                    let idx = u16::from_le_bytes([code[i], code[i+1]]); i += 2;
+                    let idx = u16::from_le_bytes([code[i], code[i + 1]]);
+                    i += 2;
                     let detail = if let Some(Constant::Str(s)) = constants.get(idx as usize) {
                         format!(" (\"{}\")", s)
-                    } else { String::new() };
+                    } else {
+                        String::new()
+                    };
                     format!(" {idx}{detail}")
-                } else { " ???".into() }
+                } else {
+                    " ???".into()
+                }
             }
             Some(Op::Call) => {
-                if i < code.len() { let n = code[i]; i += 1; format!(" argc={n}") } else { " ???".into() }
+                if i < code.len() {
+                    let n = code[i];
+                    i += 1;
+                    format!(" argc={n}")
+                } else {
+                    " ???".into()
+                }
             }
             Some(Op::CallMethod | Op::UiModifier) => {
                 if i + 3 <= code.len() {
-                    let idx = u16::from_le_bytes([code[i], code[i+1]]); i += 2;
-                    let argc = code[i]; i += 1;
+                    let idx = u16::from_le_bytes([code[i], code[i + 1]]);
+                    i += 2;
+                    let argc = code[i];
+                    i += 1;
                     format!(" #{idx} argc={argc}")
-                } else { " ???".into() }
+                } else {
+                    " ???".into()
+                }
             }
             Some(Op::CallNative) => {
                 if i + 3 <= code.len() {
-                    let idx = u16::from_le_bytes([code[i], code[i+1]]); i += 2;
-                    let argc = code[i]; i += 1;
+                    let idx = u16::from_le_bytes([code[i], code[i + 1]]);
+                    i += 2;
+                    let argc = code[i];
+                    i += 1;
                     format!(" native#{idx} argc={argc}")
-                } else { " ???".into() }
+                } else {
+                    " ???".into()
+                }
             }
             Some(Op::Jump | Op::JumpIfFalse | Op::JumpIfTrue) => {
                 if i + 2 <= code.len() {
-                    let off = i16::from_le_bytes([code[i], code[i+1]]); i += 2;
+                    let off = i16::from_le_bytes([code[i], code[i + 1]]);
+                    i += 2;
                     let target = (i as i16 + off) as usize;
                     format!(" {off:+} -> {target}")
-                } else { " ???".into() }
+                } else {
+                    " ???".into()
+                }
             }
             Some(Op::Loop) => {
                 if i + 2 <= code.len() {
-                    let back = u16::from_le_bytes([code[i], code[i+1]]); i += 2;
+                    let back = u16::from_le_bytes([code[i], code[i + 1]]);
+                    i += 2;
                     let target = i.wrapping_sub(back as usize);
                     format!(" -{back} -> {target}")
-                } else { " ???".into() }
+                } else {
+                    " ???".into()
+                }
             }
             Some(Op::Closure) => {
                 if i + 3 <= code.len() {
-                    let fidx = u16::from_le_bytes([code[i], code[i+1]]); i += 2;
-                    let up = code[i]; i += 1;
+                    let fidx = u16::from_le_bytes([code[i], code[i + 1]]);
+                    i += 2;
+                    let up = code[i];
+                    i += 1;
                     format!(" func#{fidx} upvalues={up}")
-                } else { " ???".into() }
+                } else {
+                    " ???".into()
+                }
             }
             Some(Op::IntLit) => {
                 if i + 8 <= code.len() {
-                    let mut b = [0u8; 8]; b.copy_from_slice(&code[i..i+8]); i += 8;
+                    let mut b = [0u8; 8];
+                    b.copy_from_slice(&code[i..i + 8]);
+                    i += 8;
                     format!(" {}", i64::from_le_bytes(b))
-                } else { " ???".into() }
+                } else {
+                    " ???".into()
+                }
             }
             Some(Op::FloatLit) => {
                 if i + 8 <= code.len() {
-                    let mut b = [0u8; 8]; b.copy_from_slice(&code[i..i+8]); i += 8;
+                    let mut b = [0u8; 8];
+                    b.copy_from_slice(&code[i..i + 8]);
+                    i += 8;
                     format!(" {}", f64::from_le_bytes(b))
-                } else { " ???".into() }
+                } else {
+                    " ???".into()
+                }
             }
             _ => String::new(),
         };

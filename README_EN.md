@@ -92,9 +92,12 @@ cargo build -p lsc --release
 ## Usage
 
 ```bash
-# Compile a LumiScript app → .lmpk package
+# Compile a LumiScript app → .lsbc bytecode
 cd MyApp/
 lsc build
+
+# Package the app → .lmpk package
+lsc build --pack
 
 # Development preview
 lsc run
@@ -102,6 +105,21 @@ lsc run
 # Type check only
 lsc check
 ```
+
+## Modules
+
+`lsc` now supports static module linking for project-local imports.
+
+```lumiscript
+import helpers
+import lumi.app
+import lumi.ui
+```
+
+- `import helpers` resolves to `src/helpers.ls` or `src/helpers/mod.ls`
+- linked modules are compiled into the final bytecode together with `src/main.ls`
+- circular local imports fail at compile time with an explicit cycle error
+- runtime SDK namespaces such as `lumi.system` and `lumi.log` remain external bridges
 
 ## Quick Example
 

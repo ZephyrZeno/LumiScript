@@ -3,11 +3,10 @@
 //! Takes the output of the typechecker and produces a lumi_bytecode::Module
 //! that can be serialized into .lmpk packages and executed by lumi-vm.
 
-use crate::typechecker::*;
 use crate::parser::ast::{BinOp, UnaryOp};
+use crate::typechecker::*;
+use lumi_bytecode::chunk::{ClassDef, Constant, FuncChunk, Module};
 use lumi_bytecode::op::Op;
-use lumi_bytecode::chunk::{Module, FuncChunk, ClassDef, Constant};
-use std::collections::HashMap;
 
 /// Compile a typed program into a bytecode module
 pub fn compile(program: &TypedProgram) -> Result<Module, String> {
@@ -66,7 +65,12 @@ impl Compiler {
 
     fn compile_decl(&mut self, decl: &TypedDecl) -> Result<(), String> {
         match decl {
-            TypedDecl::Function { name, params, ret, body } => {
+            TypedDecl::Function {
+                name,
+                params,
+                ret: _,
+                body,
+            } => {
                 let name_idx = self.module.add_string(name);
                 let arity = params.len() as u8;
 
@@ -108,7 +112,7 @@ impl Compiler {
                 // Use Closure opcode (func_idx + 0 upvalues) to push a callable reference
                 self.emit_op_u16(Op::Closure, func_idx);
                 self.emit_byte(0); // 0 upvalues
-                // Store function as global variable
+                                   // Store function as global variable
                 self.emit_op_u16(Op::StoreGlobal, name_idx2);
                 self.emit_op(Op::Pop);
             }
@@ -129,7 +133,11 @@ impl Compiler {
                     self.add_local(name.clone());
                 }
             }
-            TypedDecl::Class { name, methods, fields } => {
+            TypedDecl::Class {
+                name,
+                methods,
+                fields,
+            } => {
                 let name_idx = self.module.add_string(name);
 
                 // Compile fields
@@ -142,7 +150,13 @@ impl Compiler {
                 // Compile methods (each is a TypedDecl::Function)
                 let mut method_entries = Vec::new();
                 for method_decl in methods {
-                    if let TypedDecl::Function { name: mname, params: mparams, ret: _mret, body: mbody } = method_decl {
+                    if let TypedDecl::Function {
+                        name: mname,
+                        params: mparams,
+                        ret: _mret,
+                        body: mbody,
+                    } = method_decl
+                    {
                         let mname_idx = self.module.add_string(mname);
                         let arity = mparams.len() as u8 + 1; // +1 for self
 
@@ -195,10 +209,13 @@ impl Compiler {
         match stmt {
             TypedStmt::Expr(expr) => {
                 // Check if this is Builder.onEvent(lambda) pattern
-                if let Some((builder_call, builder_body, events)) = Self::extract_builder_events(expr) {
+                if let Some((builder_call, builder_body, events)) =
+                    Self::extract_builder_events(expr)
+                {
                     self.compile_builder_with_events(builder_call, builder_body, &events)?;
                 // Check if this is a leaf UI component like Text(label).fontSize(16)
-                } else if let Some((comp_name, ctor_args, modifiers)) = Self::extract_ui_leaf(expr) {
+                } else if let Some((comp_name, ctor_args, modifiers)) = Self::extract_ui_leaf(expr)
+                {
                     self.compile_ui_leaf(comp_name, ctor_args, &modifiers)?;
                 } else {
                     self.compile_expr(expr)?;
@@ -213,7 +230,12 @@ impl Compiler {
                 }
                 self.emit_op(Op::Return);
             }
-            TypedStmt::VarDecl { name, init, mutable: _, .. } => {
+            TypedStmt::VarDecl {
+                name,
+                init,
+                mutable: _,
+                ..
+            } => {
                 if let Some(expr) = init {
                     self.compile_expr(expr)?;
                 } else {
@@ -227,19 +249,27 @@ impl Compiler {
                     self.add_local(name.clone());
                 }
             }
-            TypedStmt::If { cond, then_b, else_b } => {
+            TypedStmt::If {
+                cond,
+                then_b,
+                else_b,
+            } => {
                 self.compile_expr(cond)?;
                 let else_jump = self.emit_jump(Op::JumpIfFalse);
 
                 self.begin_scope();
-                for s in then_b { self.compile_stmt(s)?; }
+                for s in then_b {
+                    self.compile_stmt(s)?;
+                }
                 self.end_scope();
 
                 if let Some(eb) = else_b {
                     let end_jump = self.emit_jump(Op::Jump);
                     self.patch_jump(else_jump);
                     self.begin_scope();
-                    for s in eb { self.compile_stmt(s)?; }
+                    for s in eb {
+                        self.compile_stmt(s)?;
+                    }
                     self.end_scope();
                     self.patch_jump(end_jump);
                 } else {
@@ -252,13 +282,20 @@ impl Compiler {
                 let exit_jump = self.emit_jump(Op::JumpIfFalse);
 
                 self.begin_scope();
-                for s in body { self.compile_stmt(s)?; }
+                for s in body {
+                    self.compile_stmt(s)?;
+                }
                 self.end_scope();
 
                 self.emit_loop(loop_start);
                 self.patch_jump(exit_jump);
             }
-            TypedStmt::For { var, var_ty: _, iter, body } => {
+            TypedStmt::For {
+                var,
+                var_ty: _,
+                iter,
+                body,
+            } => {
                 // For loops: compile iterator, then loop
                 self.compile_expr(iter)?;
                 // TODO: proper iterator protocol
@@ -268,7 +305,9 @@ impl Compiler {
                 self.emit_op(Op::Pop);
 
                 self.begin_scope();
-                for s in body { self.compile_stmt(s)?; }
+                for s in body {
+                    self.compile_stmt(s)?;
+                }
                 self.end_scope();
             }
         }
@@ -298,6 +337,12 @@ impl Compiler {
             TypedExprKind::BoolLit(true) => self.emit_op(Op::True),
             TypedExprKind::BoolLit(false) => self.emit_op(Op::False),
             TypedExprKind::Null => self.emit_op(Op::Null),
+            TypedExprKind::ListLit(items) => {
+                for item in items {
+                    self.compile_expr(item)?;
+                }
+                self.emit_op_u16(Op::NewList, items.len() as u16);
+            }
 
             TypedExprKind::Ident(name) => {
                 // Try local first, then global
@@ -405,12 +450,14 @@ impl Compiler {
                 // VM's UiEnd already pushes Null for ExprStmt's Pop
             }
 
-            TypedExprKind::Lambda(body) => {
+            TypedExprKind::Lambda(params, body) => {
                 // Compile lambda as anonymous function + Closure
                 // 1. Find captured locals from enclosing scope
                 let enclosing_locals = self.locals.clone();
                 let mut captures: Vec<(String, u16)> = Vec::new();
-                Self::find_captures_in_stmts(body, &enclosing_locals, &mut captures);
+                let param_names: Vec<String> =
+                    params.iter().map(|(name, _)| name.clone()).collect();
+                Self::find_captures_in_lambda(body, &param_names, &enclosing_locals, &mut captures);
 
                 // 2. Push captured values onto stack (in enclosing scope)
                 for (_, slot) in &captures {
@@ -424,11 +471,14 @@ impl Compiler {
                 let saved_depth = self.scope_depth;
                 let saved_slot = self.next_slot;
 
-                self.begin_function(name_idx, captures.len() as u8);
+                self.begin_function(name_idx, params.len() as u8);
 
-                // Register captured variables as locals (parameters of the anon func)
+                // Register captured variables as leading locals followed by explicit params.
                 for (cap_name, _) in &captures {
                     self.add_local(cap_name.clone());
+                }
+                for (param_name, _) in params {
+                    self.add_local(param_name.clone());
                 }
 
                 // 4. Compile lambda body
@@ -501,7 +551,9 @@ impl Compiler {
     fn end_scope(&mut self) {
         self.scope_depth -= 1;
         while let Some(local) = self.locals.last() {
-            if local.depth <= self.scope_depth { break; }
+            if local.depth <= self.scope_depth {
+                break;
+            }
             self.locals.pop();
             self.emit_op(Op::Pop);
         }
@@ -510,7 +562,11 @@ impl Compiler {
     fn add_local(&mut self, name: String) {
         let slot = self.next_slot;
         self.next_slot += 1;
-        self.locals.push(Local { name, slot, depth: self.scope_depth });
+        self.locals.push(Local {
+            name,
+            slot,
+            depth: self.scope_depth,
+        });
     }
 
     fn resolve_local(&self, name: &str) -> Option<u16> {
@@ -536,12 +592,6 @@ impl Compiler {
         }
     }
 
-    fn emit_const_u16(&mut self, op: Op, idx: u16) {
-        if let Some(func) = &mut self.current_func {
-            func.emit_op_u16(op, idx);
-        }
-    }
-
     fn emit_byte(&mut self, byte: u8) {
         if let Some(func) = &mut self.current_func {
             func.emit(byte);
@@ -550,14 +600,18 @@ impl Compiler {
 
     fn emit_bytes(&mut self, bytes: &[u8]) {
         if let Some(func) = &mut self.current_func {
-            for &b in bytes { func.emit(b); }
+            for &b in bytes {
+                func.emit(b);
+            }
         }
     }
 
     fn emit_jump(&mut self, op: Op) -> usize {
         if let Some(func) = &mut self.current_func {
             func.emit_jump(op)
-        } else { 0 }
+        } else {
+            0
+        }
     }
 
     fn patch_jump(&mut self, offset: usize) {
@@ -580,26 +634,61 @@ impl Compiler {
     }
 
     fn last_was_return(&self) -> bool {
-        self.current_func.as_ref().map_or(false, |f| {
-            f.code.last().copied() == Some(Op::Return as u8)
-        })
+        self.current_func
+            .as_ref()
+            .map_or(false, |f| f.code.last().copied() == Some(Op::Return as u8))
     }
 
     // ── UI leaf component helpers ──
 
-    /// Check if a name looks like a UI component (starts with uppercase)
+    /// Check if a name is a known UI component.
     fn is_component_name(name: &str) -> bool {
-        name.chars().next().map(|c| c.is_uppercase()).unwrap_or(false)
+        matches!(
+            name,
+            "AppBar"
+                | "Avatar"
+                | "BottomSheet"
+                | "Button"
+                | "Card"
+                | "Column"
+                | "Dialog"
+                | "Divider"
+                | "Grid"
+                | "Icon"
+                | "Image"
+                | "NavigationBar"
+                | "ProgressBar"
+                | "Row"
+                | "Scaffold"
+                | "ScrollView"
+                | "Slider"
+                | "Spacer"
+                | "Stack"
+                | "Switch"
+                | "TabBar"
+                | "Text"
+                | "TextField"
+        )
     }
 
     /// Find captured variables in statements (locals from enclosing scope referenced in lambda body)
-    fn find_captures_in_stmts(stmts: &[TypedStmt], enclosing: &[Local], captures: &mut Vec<(String, u16)>) {
+    fn find_captures_in_stmts(
+        stmts: &[TypedStmt],
+        enclosing: &[Local],
+        captures: &mut Vec<(String, u16)>,
+    ) {
         for stmt in stmts {
             match stmt {
                 TypedStmt::Expr(e) => Self::find_captures_in_expr(e, enclosing, captures),
                 TypedStmt::Return(Some(e)) => Self::find_captures_in_expr(e, enclosing, captures),
-                TypedStmt::VarDecl { init: Some(e), .. } => Self::find_captures_in_expr(e, enclosing, captures),
-                TypedStmt::If { cond, then_b, else_b } => {
+                TypedStmt::VarDecl { init: Some(e), .. } => {
+                    Self::find_captures_in_expr(e, enclosing, captures)
+                }
+                TypedStmt::If {
+                    cond,
+                    then_b,
+                    else_b,
+                } => {
                     Self::find_captures_in_expr(cond, enclosing, captures);
                     Self::find_captures_in_stmts(then_b, enclosing, captures);
                     if let Some(eb) = else_b {
@@ -616,7 +705,11 @@ impl Compiler {
     }
 
     /// Find captured variables in an expression
-    fn find_captures_in_expr(expr: &TypedExpr, enclosing: &[Local], captures: &mut Vec<(String, u16)>) {
+    fn find_captures_in_expr(
+        expr: &TypedExpr,
+        enclosing: &[Local],
+        captures: &mut Vec<(String, u16)>,
+    ) {
         match &expr.kind {
             TypedExprKind::Ident(name) => {
                 if let Some(local) = enclosing.iter().find(|l| l.name == *name) {
@@ -627,7 +720,9 @@ impl Compiler {
             }
             TypedExprKind::Call(callee, args) => {
                 Self::find_captures_in_expr(callee, enclosing, captures);
-                for a in args { Self::find_captures_in_expr(a, enclosing, captures); }
+                for a in args {
+                    Self::find_captures_in_expr(a, enclosing, captures);
+                }
             }
             TypedExprKind::Binary(l, _, r) => {
                 Self::find_captures_in_expr(l, enclosing, captures);
@@ -639,8 +734,14 @@ impl Compiler {
                 Self::find_captures_in_expr(l, enclosing, captures);
                 Self::find_captures_in_expr(r, enclosing, captures);
             }
-            TypedExprKind::NamedArg(_, val) => Self::find_captures_in_expr(val, enclosing, captures),
-            TypedExprKind::Lambda(body) => Self::find_captures_in_stmts(body, enclosing, captures),
+            TypedExprKind::NamedArg(_, val) => {
+                Self::find_captures_in_expr(val, enclosing, captures)
+            }
+            TypedExprKind::Lambda(params, body) => {
+                let param_names: Vec<String> =
+                    params.iter().map(|(name, _)| name.clone()).collect();
+                Self::find_captures_in_lambda(body, &param_names, enclosing, captures);
+            }
             TypedExprKind::Builder(call, body) => {
                 Self::find_captures_in_expr(call, enclosing, captures);
                 Self::find_captures_in_stmts(body, enclosing, captures);
@@ -649,11 +750,29 @@ impl Compiler {
         }
     }
 
+    fn find_captures_in_lambda(
+        body: &[TypedStmt],
+        params: &[String],
+        enclosing: &[Local],
+        captures: &mut Vec<(String, u16)>,
+    ) {
+        let visible: Vec<Local> = enclosing
+            .iter()
+            .filter(|local| !params.iter().any(|param| param == &local.name))
+            .cloned()
+            .collect();
+        Self::find_captures_in_stmts(body, &visible, captures);
+    }
+
     /// Check if a name is an event handler (starts with "on" + uppercase)
     fn is_event_name(name: &str) -> bool {
         name.len() >= 3
             && name.starts_with("on")
-            && name.chars().nth(2).map(|c| c.is_uppercase()).unwrap_or(false)
+            && name
+                .chars()
+                .nth(2)
+                .map(|c| c.is_uppercase())
+                .unwrap_or(false)
     }
 
     /// Extract UI leaf component info from an expression.
@@ -662,7 +781,9 @@ impl Compiler {
     ///   Text(label).fontSize(16)   → ("Text", [label], [("fontSize", [16])])
     ///   Spacer()                   → ("Spacer", [], [])
     ///   Icon("wifi")               → ("Icon", ["wifi"], [])
-    fn extract_ui_leaf<'a>(expr: &'a TypedExpr) -> Option<(&'a str, &'a [TypedExpr], Vec<(&'a str, &'a [TypedExpr])>)> {
+    fn extract_ui_leaf<'a>(
+        expr: &'a TypedExpr,
+    ) -> Option<(&'a str, &'a [TypedExpr], Vec<(&'a str, &'a [TypedExpr])>)> {
         match &expr.kind {
             TypedExprKind::Call(callee, args) => {
                 match &callee.kind {
@@ -691,7 +812,13 @@ impl Compiler {
     }
 
     /// Extract Builder.onEvent(lambda) pattern: returns (builder_call, builder_body, [(event_name, event_arg)])
-    fn extract_builder_events<'a>(expr: &'a TypedExpr) -> Option<(&'a TypedExpr, &'a [TypedStmt], Vec<(&'a str, &'a TypedExpr)>)> {
+    fn extract_builder_events<'a>(
+        expr: &'a TypedExpr,
+    ) -> Option<(
+        &'a TypedExpr,
+        &'a [TypedStmt],
+        Vec<(&'a str, &'a TypedExpr)>,
+    )> {
         // Pattern: Call(Field(Builder(call, body), event_name), [lambda])
         // Or chained: Call(Field(Call(Field(Builder(call, body), ev1), [lam1]), ev2), [lam2])
         if let TypedExprKind::Call(callee, args) = &expr.kind {
@@ -703,7 +830,8 @@ impl Compiler {
                             return Some((call, body, vec![(method_name.as_str(), &args[0])]));
                         }
                         // Check if inner is another Builder.onEvent chain
-                        if let Some((call, body, mut events)) = Self::extract_builder_events(inner) {
+                        if let Some((call, body, mut events)) = Self::extract_builder_events(inner)
+                        {
                             events.push((method_name.as_str(), &args[0]));
                             return Some((call, body, events));
                         }
@@ -715,7 +843,12 @@ impl Compiler {
     }
 
     /// Compile a Builder with event handlers applied before UiEnd
-    fn compile_builder_with_events(&mut self, call: &TypedExpr, body: &[TypedStmt], events: &[(&str, &TypedExpr)]) -> Result<(), String> {
+    fn compile_builder_with_events(
+        &mut self,
+        call: &TypedExpr,
+        body: &[TypedStmt],
+        events: &[(&str, &TypedExpr)],
+    ) -> Result<(), String> {
         // Extract component name and args from the call expression
         let (comp_name, args) = match &call.kind {
             TypedExprKind::Ident(name) => (name.clone(), vec![]),
@@ -769,7 +902,12 @@ impl Compiler {
     }
 
     /// Compile a leaf UI component as UiBegin / UiProp / UiEnd
-    fn compile_ui_leaf(&mut self, comp_name: &str, ctor_args: &[TypedExpr], modifiers: &[(&str, &[TypedExpr])]) -> Result<(), String> {
+    fn compile_ui_leaf(
+        &mut self,
+        comp_name: &str,
+        ctor_args: &[TypedExpr],
+        modifiers: &[(&str, &[TypedExpr])],
+    ) -> Result<(), String> {
         let comp_idx = self.module.add_string(comp_name);
         self.emit_op_u16(Op::UiBegin, comp_idx);
 
@@ -810,5 +948,116 @@ impl Compiler {
         self.emit_op(Op::UiEnd);
         // VM's UiEnd pushes Null for the Pop in compile_stmt
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{lexer, parser, typechecker};
+    use lumi_bytecode::chunk::Constant;
+
+    #[test]
+    fn namespace_calls_do_not_compile_as_ui_components() {
+        let source = r#"
+            fun demo(): Void {
+                Log.info("ok")
+            }
+        "#;
+        let tokens = lexer::tokenize(source).expect("tokenize");
+        let ast = parser::parse(&tokens).expect("parse");
+        let typed = typechecker::check(&ast).expect("typecheck");
+        let module = compile(&typed).expect("compile");
+
+        let demo = module
+            .functions
+            .iter()
+            .find(|func| matches!(module.constants.get(func.name_idx as usize), Some(Constant::Str(name)) if &**name == "demo"))
+            .expect("demo function");
+
+        assert!(demo.code.contains(&(Op::Call as u8)));
+        assert!(!demo.code.contains(&(Op::UiBegin as u8)));
+        assert!(!demo.code.contains(&(Op::UiProp as u8)));
+    }
+
+    #[test]
+    fn list_literals_compile_to_new_list() {
+        let source = r#"
+            fun demo(): Void {
+                let values = ["one", "two"]
+            }
+        "#;
+        let tokens = lexer::tokenize(source).expect("tokenize");
+        let ast = parser::parse(&tokens).expect("parse");
+        let typed = typechecker::check(&ast).expect("typecheck");
+        let module = compile(&typed).expect("compile");
+
+        let demo = module
+            .functions
+            .iter()
+            .find(|func| {
+                matches!(
+                    module.constants.get(func.name_idx as usize),
+                    Some(Constant::Str(name)) if &**name == "demo"
+                )
+            })
+            .expect("demo function");
+
+        assert!(demo.code.contains(&(Op::NewList as u8)));
+        assert!(!demo.code.windows(2).any(|window| window[0] == Op::Null as u8 && window[1] == Op::Add as u8));
+    }
+
+    #[test]
+    fn explicit_lambda_params_compile_to_locals() {
+        let source = r#"
+            fun demo(): Void {
+                let handler = { value => value }
+            }
+        "#;
+        let tokens = lexer::tokenize(source).expect("tokenize");
+        let ast = parser::parse(&tokens).expect("parse");
+        let typed = typechecker::check(&ast).expect("typecheck");
+        let module = compile(&typed).expect("compile");
+
+        let lambda = module
+            .functions
+            .iter()
+            .find(|func| {
+                matches!(
+                    module.constants.get(func.name_idx as usize),
+                    Some(Constant::Str(name)) if &**name == "<lambda>"
+                )
+            })
+            .expect("lambda function");
+
+        assert!(lambda.code.contains(&(Op::LoadLocal as u8)));
+        assert!(!lambda.code.contains(&(Op::LoadGlobal as u8)));
+    }
+
+    #[test]
+    fn implicit_it_binds_as_lambda_local() {
+        let source = r#"
+            fun demo(): Void {
+                let handler = { it }
+            }
+        "#;
+        let tokens = lexer::tokenize(source).expect("tokenize");
+        let ast = parser::parse(&tokens).expect("parse");
+        let typed = typechecker::check(&ast).expect("typecheck");
+        let module = compile(&typed).expect("compile");
+
+        let lambda = module
+            .functions
+            .iter()
+            .find(|func| {
+                matches!(
+                    module.constants.get(func.name_idx as usize),
+                    Some(Constant::Str(name)) if &**name == "<lambda>"
+                )
+            })
+            .expect("lambda function");
+
+        assert!(lambda.code.contains(&(Op::LoadLocal as u8)));
+        assert!(!lambda.code.contains(&(Op::LoadGlobal as u8)));
     }
 }

@@ -1,0 +1,18 @@
+[library]
+name = "lumi.system"
+description = "LumiOS system services and event bridge"
+
+[[entries]]
+name = "System"
+kind = "class"
+methods = [
+  "defaultSocketPath()",
+  "publishEvent(channel,eventType,source,payload,socketPath?)",
+  "publishStateUpdated(source,payload)",
+  "publishStateRejected(source,payload)"
+]
+
+[[entries]]
+name = "Log"
+kind = "class"
+methods = ["debug(message)", "info(message)", "warn(message)", "error(message)"]

@@ -65,7 +65,9 @@ impl Heap {
     /// Mark phase: mark an object and its references
     pub fn mark(&mut self, idx: u32) {
         let i = idx as usize;
-        if i >= self.marks.len() || self.marks[i] { return; }
+        if i >= self.marks.len() || self.marks[i] {
+            return;
+        }
         self.marks[i] = true;
 
         // Trace references
@@ -109,32 +111,57 @@ impl Heap {
         match obj {
             HeapObject::Instance { fields, .. } => {
                 for v in fields.values() {
-                    if let Value::ObjRef(r) = v { refs.push(*r); }
+                    if let Value::ObjRef(r) = v {
+                        refs.push(*r);
+                    }
                 }
             }
             HeapObject::List(items) => {
                 for v in items {
-                    if let Value::ObjRef(r) = v { refs.push(*r); }
+                    if let Value::ObjRef(r) = v {
+                        refs.push(*r);
+                    }
                 }
             }
             HeapObject::Map(pairs) => {
                 for (k, v) in pairs {
-                    if let Value::ObjRef(r) = k { refs.push(*r); }
-                    if let Value::ObjRef(r) = v { refs.push(*r); }
+                    if let Value::ObjRef(r) = k {
+                        refs.push(*r);
+                    }
+                    if let Value::ObjRef(r) = v {
+                        refs.push(*r);
+                    }
                 }
             }
             HeapObject::Closure { upvalues, .. } => {
                 for v in upvalues {
-                    if let Value::ObjRef(r) = v { refs.push(*r); }
+                    if let Value::ObjRef(r) = v {
+                        refs.push(*r);
+                    }
                 }
             }
-            HeapObject::UiNode { children, props, event_handlers, .. } => {
+            HeapObject::BoundMethod { receiver, .. } => {
+                if let Value::ObjRef(r) = receiver {
+                    refs.push(*r);
+                }
+            }
+            HeapObject::NativeNamespace { .. } => {}
+            HeapObject::UiNode {
+                children,
+                props,
+                event_handlers,
+                ..
+            } => {
                 refs.extend(children.iter().copied());
                 for v in props.values() {
-                    if let Value::ObjRef(r) = v { refs.push(*r); }
+                    if let Value::ObjRef(r) = v {
+                        refs.push(*r);
+                    }
                 }
                 for v in event_handlers.values() {
-                    if let Value::ObjRef(r) = v { refs.push(*r); }
+                    if let Value::ObjRef(r) = v {
+                        refs.push(*r);
+                    }
                 }
             }
         }
@@ -147,8 +174,14 @@ impl Heap {
             HeapObject::List(items) => 32 + items.len() * 16,
             HeapObject::Map(pairs) => 32 + pairs.len() * 32,
             HeapObject::Closure { upvalues, .. } => 32 + upvalues.len() * 16,
-            HeapObject::UiNode { props, children, event_handlers, .. } =>
-                64 + props.len() * 48 + children.len() * 4 + event_handlers.len() * 48,
+            HeapObject::BoundMethod { .. } => 48,
+            HeapObject::NativeNamespace { .. } => 32,
+            HeapObject::UiNode {
+                props,
+                children,
+                event_handlers,
+                ..
+            } => 64 + props.len() * 48 + children.len() * 4 + event_handlers.len() * 48,
         }
     }
 

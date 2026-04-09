@@ -5,12 +5,12 @@
 //! to execute LumiScript apps and render their UI trees.
 
 use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_int, c_double};
+use std::os::raw::{c_char, c_double, c_int};
 use std::ptr;
 use std::slice;
 
 use lumi_bytecode::chunk::Module;
-use lumi_bytecode::value::{Value, HeapObject};
+use lumi_bytecode::value::{HeapObject, Value};
 use lumi_vm::vm::{Vm, VmResult};
 
 /// Opaque handle to a VM instance
@@ -54,7 +54,9 @@ pub unsafe extern "C" fn lumi_vm_free(handle: *mut LumiVmHandle) {
 /// Run the VM's entry function. Returns 0 on success, -1 on error.
 #[no_mangle]
 pub unsafe extern "C" fn lumi_vm_run(handle: *mut LumiVmHandle) -> c_int {
-    if handle.is_null() { return -1; }
+    if handle.is_null() {
+        return -1;
+    }
     let h = &mut *handle;
     match h.vm.run() {
         VmResult::Ok(_) | VmResult::Halt => 0,
@@ -69,7 +71,9 @@ pub unsafe extern "C" fn lumi_vm_run(handle: *mut LumiVmHandle) -> c_int {
 /// Returns 0 on success, -1 on error.
 #[no_mangle]
 pub unsafe extern "C" fn lumi_vm_run_app(handle: *mut LumiVmHandle) -> c_int {
-    if handle.is_null() { return -1; }
+    if handle.is_null() {
+        return -1;
+    }
     let h = &mut *handle;
     match h.vm.run_app() {
         VmResult::Ok(_) | VmResult::Halt => 0,
@@ -86,7 +90,9 @@ pub unsafe extern "C" fn lumi_vm_call(
     handle: *mut LumiVmHandle,
     func_name: *const c_char,
 ) -> c_int {
-    if handle.is_null() || func_name.is_null() { return -1; }
+    if handle.is_null() || func_name.is_null() {
+        return -1;
+    }
     let h = &mut *handle;
     let name = match CStr::from_ptr(func_name).to_str() {
         Ok(s) => s,
@@ -108,7 +114,9 @@ pub unsafe extern "C" fn lumi_vm_call_str(
     func_name: *const c_char,
     arg: *const c_char,
 ) -> c_int {
-    if handle.is_null() || func_name.is_null() { return -1; }
+    if handle.is_null() || func_name.is_null() {
+        return -1;
+    }
     let h = &mut *handle;
     let name = match CStr::from_ptr(func_name).to_str() {
         Ok(s) => s,
@@ -139,13 +147,18 @@ pub unsafe extern "C" fn lumi_vm_call_xy(
     x: c_double,
     y: c_double,
 ) -> c_int {
-    if handle.is_null() || func_name.is_null() { return -1; }
+    if handle.is_null() || func_name.is_null() {
+        return -1;
+    }
     let h = &mut *handle;
     let name = match CStr::from_ptr(func_name).to_str() {
         Ok(s) => s,
         Err(_) => return -1,
     };
-    match h.vm.call_function(name, &[Value::Float(x), Value::Float(y)]) {
+    match h
+        .vm
+        .call_function(name, &[Value::Float(x), Value::Float(y)])
+    {
         VmResult::Ok(_) | VmResult::Halt => 0,
         VmResult::RuntimeError(e) => {
             eprintln!("[lumi-vm-ffi] call '{}' error: {}", name, e);
@@ -159,15 +172,23 @@ pub unsafe extern "C" fn lumi_vm_call_xy(
 /// Check if the VM has a UI tree root. Returns 1 if yes, 0 if no.
 #[no_mangle]
 pub unsafe extern "C" fn lumi_vm_has_ui(handle: *mut LumiVmHandle) -> c_int {
-    if handle.is_null() { return 0; }
+    if handle.is_null() {
+        return 0;
+    }
     let h = &*handle;
-    if h.vm.ui_root.is_some() { 1 } else { 0 }
+    if h.vm.ui_root.is_some() {
+        1
+    } else {
+        0
+    }
 }
 
 /// Get the UI tree root node ID. Returns -1 if no UI tree.
 #[no_mangle]
 pub unsafe extern "C" fn lumi_vm_ui_root(handle: *mut LumiVmHandle) -> i32 {
-    if handle.is_null() { return -1; }
+    if handle.is_null() {
+        return -1;
+    }
     let h = &*handle;
     match h.vm.ui_root {
         Some(id) => id as i32,
@@ -181,7 +202,9 @@ pub unsafe extern "C" fn lumi_vm_ui_node_type(
     handle: *mut LumiVmHandle,
     node_id: u32,
 ) -> *mut c_char {
-    if handle.is_null() { return ptr::null_mut(); }
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
     let h = &*handle;
     match h.vm.heap.get(node_id) {
         Some(HeapObject::UiNode { component_id, .. }) => {
@@ -189,7 +212,8 @@ pub unsafe extern "C" fn lumi_vm_ui_node_type(
                 Some(lumi_bytecode::chunk::Constant::Str(s)) => s.to_string(),
                 _ => format!("component#{}", component_id),
             };
-            CString::new(name).ok()
+            CString::new(name)
+                .ok()
                 .map(|c| c.into_raw())
                 .unwrap_or(ptr::null_mut())
         }
@@ -219,10 +243,17 @@ pub unsafe extern "C" fn lumi_vm_ui_node_info(
         child_count: 0,
         prop_count: 0,
     };
-    if handle.is_null() { return empty; }
+    if handle.is_null() {
+        return empty;
+    }
     let h = &*handle;
     match h.vm.heap.get(node_id) {
-        Some(HeapObject::UiNode { component_id, children, props, .. }) => {
+        Some(HeapObject::UiNode {
+            component_id,
+            children,
+            props,
+            ..
+        }) => {
             let comp_name = match h.vm.module.constants.get(*component_id as usize) {
                 Some(lumi_bytecode::chunk::Constant::Str(s)) => s.to_string(),
                 _ => format!("component#{}", component_id),
@@ -245,12 +276,15 @@ pub unsafe extern "C" fn lumi_vm_ui_child(
     node_id: u32,
     index: c_int,
 ) -> i32 {
-    if handle.is_null() { return -1; }
+    if handle.is_null() {
+        return -1;
+    }
     let h = &*handle;
     match h.vm.heap.get(node_id) {
-        Some(HeapObject::UiNode { children, .. }) => {
-            children.get(index as usize).map(|&c| c as i32).unwrap_or(-1)
-        }
+        Some(HeapObject::UiNode { children, .. }) => children
+            .get(index as usize)
+            .map(|&c| c as i32)
+            .unwrap_or(-1),
         _ => -1,
     }
 }
@@ -263,38 +297,34 @@ pub unsafe extern "C" fn lumi_vm_ui_prop_str(
     node_id: u32,
     prop_name: *const c_char,
 ) -> *mut c_char {
-    if handle.is_null() || prop_name.is_null() { return ptr::null_mut(); }
+    if handle.is_null() || prop_name.is_null() {
+        return ptr::null_mut();
+    }
     let h = &*handle;
     let name = match CStr::from_ptr(prop_name).to_str() {
         Ok(s) => s,
         Err(_) => return ptr::null_mut(),
     };
     match h.vm.heap.get(node_id) {
-        Some(HeapObject::UiNode { props, .. }) => {
-            match props.get(name) {
-                Some(Value::Str(s)) => {
-                    CString::new(s.to_string()).ok()
-                        .map(|c| c.into_raw())
-                        .unwrap_or(ptr::null_mut())
-                }
-                Some(Value::Int(n)) => {
-                    CString::new(n.to_string()).ok()
-                        .map(|c| c.into_raw())
-                        .unwrap_or(ptr::null_mut())
-                }
-                Some(Value::Float(f)) => {
-                    CString::new(f.to_string()).ok()
-                        .map(|c| c.into_raw())
-                        .unwrap_or(ptr::null_mut())
-                }
-                Some(Value::Bool(b)) => {
-                    CString::new(b.to_string()).ok()
-                        .map(|c| c.into_raw())
-                        .unwrap_or(ptr::null_mut())
-                }
-                _ => ptr::null_mut(),
-            }
-        }
+        Some(HeapObject::UiNode { props, .. }) => match props.get(name) {
+            Some(Value::Str(s)) => CString::new(s.to_string())
+                .ok()
+                .map(|c| c.into_raw())
+                .unwrap_or(ptr::null_mut()),
+            Some(Value::Int(n)) => CString::new(n.to_string())
+                .ok()
+                .map(|c| c.into_raw())
+                .unwrap_or(ptr::null_mut()),
+            Some(Value::Float(f)) => CString::new(f.to_string())
+                .ok()
+                .map(|c| c.into_raw())
+                .unwrap_or(ptr::null_mut()),
+            Some(Value::Bool(b)) => CString::new(b.to_string())
+                .ok()
+                .map(|c| c.into_raw())
+                .unwrap_or(ptr::null_mut()),
+            _ => ptr::null_mut(),
+        },
         _ => ptr::null_mut(),
     }
 }
@@ -308,20 +338,20 @@ pub unsafe extern "C" fn lumi_vm_ui_prop_num(
     prop_name: *const c_char,
     default_val: c_double,
 ) -> c_double {
-    if handle.is_null() || prop_name.is_null() { return default_val; }
+    if handle.is_null() || prop_name.is_null() {
+        return default_val;
+    }
     let h = &*handle;
     let name = match CStr::from_ptr(prop_name).to_str() {
         Ok(s) => s,
         Err(_) => return default_val,
     };
     match h.vm.heap.get(node_id) {
-        Some(HeapObject::UiNode { props, .. }) => {
-            match props.get(name) {
-                Some(Value::Int(n)) => *n as c_double,
-                Some(Value::Float(f)) => *f,
-                _ => default_val,
-            }
-        }
+        Some(HeapObject::UiNode { props, .. }) => match props.get(name) {
+            Some(Value::Int(n)) => *n as c_double,
+            Some(Value::Float(f)) => *f,
+            _ => default_val,
+        },
         _ => default_val,
     }
 }
@@ -334,20 +364,32 @@ pub unsafe extern "C" fn lumi_vm_ui_prop_bool(
     prop_name: *const c_char,
     default_val: c_int,
 ) -> c_int {
-    if handle.is_null() || prop_name.is_null() { return default_val; }
+    if handle.is_null() || prop_name.is_null() {
+        return default_val;
+    }
     let h = &*handle;
     let name = match CStr::from_ptr(prop_name).to_str() {
         Ok(s) => s,
         Err(_) => return default_val,
     };
     match h.vm.heap.get(node_id) {
-        Some(HeapObject::UiNode { props, .. }) => {
-            match props.get(name) {
-                Some(Value::Bool(b)) => if *b { 1 } else { 0 },
-                Some(Value::Int(n)) => if *n != 0 { 1 } else { 0 },
-                _ => default_val,
+        Some(HeapObject::UiNode { props, .. }) => match props.get(name) {
+            Some(Value::Bool(b)) => {
+                if *b {
+                    1
+                } else {
+                    0
+                }
             }
-        }
+            Some(Value::Int(n)) => {
+                if *n != 0 {
+                    1
+                } else {
+                    0
+                }
+            }
+            _ => default_val,
+        },
         _ => default_val,
     }
 }
@@ -359,13 +401,16 @@ pub unsafe extern "C" fn lumi_vm_ui_prop_names(
     handle: *mut LumiVmHandle,
     node_id: u32,
 ) -> *mut c_char {
-    if handle.is_null() { return ptr::null_mut(); }
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
     let h = &*handle;
     match h.vm.heap.get(node_id) {
         Some(HeapObject::UiNode { props, .. }) => {
             let names: Vec<&str> = props.keys().map(|k| k.as_ref()).collect();
             let joined = names.join("\n");
-            CString::new(joined).ok()
+            CString::new(joined)
+                .ok()
                 .map(|c| c.into_raw())
                 .unwrap_or(ptr::null_mut())
         }
@@ -384,7 +429,9 @@ pub unsafe extern "C" fn lumi_vm_ui_fire_event(
     node_id: u32,
     event_name: *const c_char,
 ) -> c_int {
-    if handle.is_null() || event_name.is_null() { return -1; }
+    if handle.is_null() || event_name.is_null() {
+        return -1;
+    }
     let h = &mut *handle;
     let name = match CStr::from_ptr(event_name).to_str() {
         Ok(s) => s,
@@ -393,7 +440,10 @@ pub unsafe extern "C" fn lumi_vm_ui_fire_event(
     match h.vm.fire_event(node_id, name) {
         VmResult::Ok(_) | VmResult::Halt => 0,
         VmResult::RuntimeError(e) => {
-            eprintln!("[lumi-vm-ffi] fire_event '{}' on node {}: {}", name, node_id, e);
+            eprintln!(
+                "[lumi-vm-ffi] fire_event '{}' on node {}: {}",
+                name, node_id, e
+            );
             -1
         }
     }
@@ -407,20 +457,28 @@ pub unsafe extern "C" fn lumi_vm_ui_has_handler(
     node_id: u32,
     event_name: *const c_char,
 ) -> c_int {
-    if handle.is_null() || event_name.is_null() { return 0; }
+    if handle.is_null() || event_name.is_null() {
+        return 0;
+    }
     let h = &*handle;
     let name = match CStr::from_ptr(event_name).to_str() {
         Ok(s) => s,
         Err(_) => return 0,
     };
-    if h.vm.has_event_handler(node_id, name) { 1 } else { 0 }
+    if h.vm.has_event_handler(node_id, name) {
+        1
+    } else {
+        0
+    }
 }
 
 /// Rebuild the UI tree after state changes (re-runs view() method).
 /// Returns 0 on success, -1 on error.
 #[no_mangle]
 pub unsafe extern "C" fn lumi_vm_rebuild_ui(handle: *mut LumiVmHandle) -> c_int {
-    if handle.is_null() { return -1; }
+    if handle.is_null() {
+        return -1;
+    }
     let h = &mut *handle;
     match h.vm.rebuild_ui() {
         VmResult::Ok(_) | VmResult::Halt => 0,
@@ -436,10 +494,13 @@ pub unsafe extern "C" fn lumi_vm_rebuild_ui(handle: *mut LumiVmHandle) -> c_int 
 /// Get a debug dump of the UI tree. Caller must free with lumi_str_free.
 #[no_mangle]
 pub unsafe extern "C" fn lumi_vm_dump_ui(handle: *mut LumiVmHandle) -> *mut c_char {
-    if handle.is_null() { return ptr::null_mut(); }
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
     let h = &*handle;
     let dump = h.vm.dump_ui_tree();
-    CString::new(dump).ok()
+    CString::new(dump)
+        .ok()
         .map(|c| c.into_raw())
         .unwrap_or(ptr::null_mut())
 }
@@ -455,11 +516,19 @@ pub struct LumiGcStats {
 #[no_mangle]
 pub unsafe extern "C" fn lumi_vm_gc_stats(handle: *mut LumiVmHandle) -> LumiGcStats {
     if handle.is_null() {
-        return LumiGcStats { alive: 0, free_slots: 0, bytes: 0 };
+        return LumiGcStats {
+            alive: 0,
+            free_slots: 0,
+            bytes: 0,
+        };
     }
     let h = &*handle;
     let (a, f, b) = h.vm.heap.stats();
-    LumiGcStats { alive: a as c_int, free_slots: f as c_int, bytes: b as c_int }
+    LumiGcStats {
+        alive: a as c_int,
+        free_slots: f as c_int,
+        bytes: b as c_int,
+    }
 }
 
 // ── Utility ──

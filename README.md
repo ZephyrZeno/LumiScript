@@ -52,7 +52,7 @@ LumiScript/
 │   └── src/               栈式 VM, GC, UI 树, 闭包, 事件系统
 ├── ffi/                   lumi-vm-ffi (C FFI 接口)
 │   └── src/               VM 创建/执行/UI/事件 FFI 导出
-├── stdlib/                标准库 (规划中)
+├── stdlib/                标准库 (持续完善中)
 ├── docs/
 │   └── spec.md            语言规范
 └── examples/              示例应用
@@ -64,9 +64,12 @@ LumiScript/
 # 编译编译器 (Rust workspace)
 cargo build --release
 
-# 在应用目录中编译 → 生成 .lmpk 包
+# 在应用目录中编译 → 生成 .lsbc 字节码
 cd MyApp/
 lsc build
+
+# 打包应用 → 生成 .lmpk 包
+lsc build --pack
 
 # 开发预览
 lsc run
@@ -140,9 +143,9 @@ fun view() {
 - [x] Lambda 表达式 + 闭包变量捕获 (Closure opcode)
 - [x] 事件处理器 trailing lambda 语法 (`.onTap { }`)
 - [x] C FFI 共享库 (lumi-vm-ffi)
-- [x] `lsc build` → .lmpk v3 包输出
+- [x] `lsc build --pack` → .lmpk v3 包输出
 - [x] 7 个系统应用重写为 LumiScript
-- [ ] 标准库 (lumi.io / lumi.net / lumi.data 等)
+- [~] 标准库骨架与部分运行时桥接 (collections / ui / system / log)
 - [ ] async/await 异步运行时
 - [ ] 模块/包导入系统
 - [ ] LSP 语言服务器
@@ -154,6 +157,21 @@ fun view() {
 | [LumiOS](https://github.com/ZephyrZeno/LumiOS) | 操作系统核心 |
 | [LumiSDK](https://github.com/ZephyrZeno/LumiSDK) | 应用开发 SDK (liblumiapp) |
 | [LumiPkg](https://github.com/ZephyrZeno/LumiPkg) | 包管理器 |
+
+## 模块
+
+`lsc` 现在支持项目内本地模块的静态链接。
+
+```lumiscript
+import helpers
+import lumi.app
+import lumi.ui
+```
+
+- `import helpers` 会解析到 `src/helpers.ls` 或 `src/helpers/mod.ls`
+- 链接模块会和 `src/main.ls` 一起编译进最终字节码
+- 本地模块循环依赖会在编译期直接报错
+- `lumi.system`、`lumi.log` 这类运行时 SDK 命名空间仍然保持外部桥接
 
 ## License
 

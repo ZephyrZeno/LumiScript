@@ -42,7 +42,7 @@ class CounterApp {
 
             // Buttons
             Row(spacing: 16) {
-                Button("− 1") { count -= 1 }
+                Button("- 1") { count -= 1 }
                     .style(width: 80, height: 44)
 
                 Button("Reset") {
@@ -57,7 +57,7 @@ class CounterApp {
 
             // History
             if history.isNotEmpty() {
-                Text("History: ${history.joinToString(" → ")}")
+                Text("History updated")
                     .fontSize(12)
                     .color(Color.gray)
             }

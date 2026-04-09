@@ -69,6 +69,11 @@ component Button(label: String, onClick: () -> Void) {
     var height: Float? = null
     var enabled: Bool = true
     var style: ButtonStyle = ButtonStyle.filled
+    var glassTone: GlassTone = GlassTone.regular
+    var glassHighlight: Float = 0.28
+    var glassRefraction: Float = 0.18
+    var glassNoise: Float = 0.08
+    var cornerSmoothness: Float = 0.96
 }
 
 component TextField(placeholder: String = "") {
@@ -91,14 +96,23 @@ component Slider(value: Float, min: Float = 0.0, max: Float = 1.0, onChange: (Fl
 component Card(elevation: Float = 2.0) {
     var cornerRadius: Float = 12.0
     var padding: Float = 16.0
+    var blurRadius: Float = 28.0
+    var saturation: Float = 1.6
+    var glassTone: GlassTone = GlassTone.regular
+    var glassHighlight: Float = 0.32
+    var glassRefraction: Float = 0.24
+    var glassNoise: Float = 0.10
+    var cornerSmoothness: Float = 0.98
 }
 
 component Dialog(title: String, visible: Bool) {
     var onDismiss: (() -> Void)? = null
+    var glassTone: GlassTone = GlassTone.thick
 }
 
 component BottomSheet(visible: Bool) {
     var onDismiss: (() -> Void)? = null
+    var glassTone: GlassTone = GlassTone.thick
 }
 
 // ===== Navigation Components =====
@@ -106,10 +120,27 @@ component BottomSheet(visible: Bool) {
 component NavigationBar(title: String) {
     var leading: View? = null
     var trailing: View? = null
+    var glassTone: GlassTone = GlassTone.thick
+    var glassHighlight: Float = 0.36
+    var glassRefraction: Float = 0.30
+    var cornerSmoothness: Float = 1.0
 }
 
 component TabBar(selectedIndex: Int, onSelect: (Int) -> Void) {
     // Tab bar
+}
+
+component GlassPill(text: String) {
+    var accent: Color = Color.primary
+    var glassTone: GlassTone = GlassTone.ultraThin
+}
+
+component StatusStrip(leading: String, center: String, trailing: String) {
+    var glassTone: GlassTone = GlassTone.ultraThin
+}
+
+component NavigationDock(selectedIndex: Int, onSelect: (Int) -> Void) {
+    var glassTone: GlassTone = GlassTone.thick
 }
 
 component List(items: List<Any>, builder: (Any) -> View) {
@@ -135,3 +166,15 @@ data class ContentMode(value: Int)
 data class ButtonStyle(value: Int)
 
 data class KeyboardType(value: Int)
+
+data class LiquidGlassProfile(
+    highlight: Float,
+    refraction: Float,
+    noise: Float,
+    chromatic: Float,
+    cornerSoftness: Float
+)
+
+enum GlassTone {
+    ultraThin, thin, regular, thick, chromatic
+}
